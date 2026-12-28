@@ -478,16 +478,16 @@ window.MM = {
           }).join('')}
         </div>
 
-        <div class="glass-card rounded-3xl p-5 sm:p-6 space-y-4">
-          <div class="flex flex-wrap items-center justify-between gap-3">
+        <div class="glass-card rounded-3xl p-4 sm:p-6 space-y-4">
+          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <h3 class="text-base font-extrabold text-slate-900 dark:text-white">Monthly Category Limits</h3>
-            <div class="flex items-center gap-2">
+            <div class="flex flex-wrap items-center gap-2">
               <span class="text-xs text-slate-500">Overall Limit:</span>
-              <input type="number" id="overallBudgetInp" value="${Number(this.state.settings.overall_monthly_budget)}" class="w-32 px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs font-bold font-mono-num">
+              <input type="number" id="overallBudgetInp" value="${Number(this.state.settings.overall_monthly_budget)}" class="w-28 sm:w-32 px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs font-bold font-mono-num">
               <button onclick="MM.saveBudgetLimits()" class="px-3.5 py-1.5 rounded-xl text-xs font-bold bg-emerald-600 text-white">Save Limits</button>
             </div>
           </div>
-          <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-3 sm:gap-4">
             ${this.CATEGORIES.map(cat => {
               const limit = Number(catBudgets[cat] ?? 5000);
               const spent = Number(catSpent[cat] ?? 0);
@@ -495,11 +495,11 @@ window.MM = {
               const barColor = spent > limit ? 'bg-rose-500' : pct >= 80 ? 'bg-amber-500' : 'bg-emerald-500';
               return `
                 <div class="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200/60 dark:border-slate-800">
-                  <div class="flex items-center justify-between text-xs mb-2">
+                  <div class="flex flex-wrap items-center justify-between gap-2 text-xs mb-2">
                     <span class="font-bold text-slate-900 dark:text-white">${cat}</span>
-                    <div class="flex items-center gap-2">
+                    <div class="flex items-center gap-1.5">
                       <span class="font-mono-num text-slate-500">${this.fmtCurrency(spent)} /</span>
-                      <input type="number" data-cat-budget="${cat}" value="${limit}" class="w-24 px-2 py-1 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-mono-num">
+                      <input type="number" data-cat-budget="${cat}" value="${limit}" class="w-20 sm:w-24 px-2 py-1 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-mono-num">
                     </div>
                   </div>
                   <div class="h-2 rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
@@ -528,18 +528,18 @@ window.MM = {
 
         <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
           ${this.state.recurring.length === 0 ? `<div class="col-span-full glass-card rounded-3xl p-8 text-center text-xs text-slate-400">No recurring bills configured.</div>` : this.state.recurring.map(r => `
-            <div class="glass-card rounded-3xl p-5 flex items-center justify-between gap-3">
-              <div>
-                <div class="flex items-center gap-2">
-                  <span class="font-extrabold text-sm text-slate-900 dark:text-white">${this.esc(r.title)}</span>
+            <div class="glass-card rounded-3xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div class="min-w-0">
+                <div class="flex items-center gap-2 flex-wrap">
+                  <span class="font-extrabold text-sm text-slate-900 dark:text-white truncate">${this.esc(r.title)}</span>
                   <span class="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${Number(r.active) ? 'bg-emerald-500/15 text-emerald-500' : 'bg-slate-200 dark:bg-slate-800 text-slate-400'}">${Number(r.active) ? r.frequency : 'Paused'}</span>
                 </div>
                 <div class="text-xs text-slate-500 mt-1 font-mono-num">${this.fmtCurrency(r.amount)} &bull; Next Due: <strong>${this.esc(r.next_due_date)}</strong></div>
               </div>
-              <div class="flex gap-1.5">
-                <button onclick="MM.logRecurring('${r.id}')" class="px-2.5 py-1.5 rounded-xl text-xs font-bold bg-indigo-500/15 text-indigo-500">Log Now</button>
-                <button onclick="MM.toggleRecurring('${r.id}')" class="px-2.5 py-1.5 rounded-xl text-xs font-bold bg-slate-200 dark:bg-slate-800">${Number(r.active) ? 'Pause' : 'Resume'}</button>
-                <button onclick="MM.deleteRecurring('${r.id}')" class="px-2.5 py-1.5 rounded-xl text-xs font-bold bg-rose-500/10 text-rose-500">Del</button>
+              <div class="flex flex-wrap gap-1.5 shrink-0">
+                <button onclick="MM.logRecurring('${r.id}')" class="px-3 py-1.5 rounded-xl text-xs font-bold bg-indigo-500/15 text-indigo-500">Log Now</button>
+                <button onclick="MM.toggleRecurring('${r.id}')" class="px-3 py-1.5 rounded-xl text-xs font-bold bg-slate-200 dark:bg-slate-800">${Number(r.active) ? 'Pause' : 'Resume'}</button>
+                <button onclick="MM.deleteRecurring('${r.id}')" class="px-3 py-1.5 rounded-xl text-xs font-bold bg-rose-500/10 text-rose-500">Del</button>
               </div>
             </div>
           `).join('')}
@@ -596,53 +596,72 @@ window.MM = {
   // ================= SETTINGS & PHONE BACKUP =================
   renderSettings(main) {
     const s = this.state.settings;
+    const storageLabel = s.storage_location === 'folder' && s.folder_name
+      ? `Folder (${this.esc(s.folder_name)})`
+      : 'Phone / Device Storage (IndexedDB)';
+
     main.innerHTML = `
-      <div class="space-y-6 max-w-2xl animate-view">
+      <div class="space-y-5 max-w-2xl animate-view">
         <div>
-          <h2 class="text-2xl font-extrabold text-slate-900 dark:text-white">Preferences &amp; Device Backup</h2>
+          <h2 class="text-2xl font-extrabold text-slate-900 dark:text-white">Settings &amp; Device Backup</h2>
           <p class="text-xs text-slate-500">All data is stored locally on your phone / device storage.</p>
         </div>
 
-        <form onsubmit="MM.saveSettingsForm(event)" class="glass-card rounded-3xl p-6 space-y-4">
+        <!-- Storage Status Card -->
+        <div class="glass-card rounded-3xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
-            <label class="block text-xs font-bold text-slate-500 mb-1">Currency</label>
-            <select id="setCurr" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-sm">
-              ${Object.entries(this.CURRENCIES).map(([k, v]) => `<option value="${k}" ${s.currency === k ? 'selected' : ''}>${v.name}</option>`).join('')}
-            </select>
+            <div class="text-[11px] font-extrabold uppercase tracking-wider text-emerald-500">Active Data Location</div>
+            <div class="text-sm font-bold text-slate-900 dark:text-white mt-0.5">${storageLabel}</div>
+            <div class="text-xs text-slate-500 mt-0.5">${this.state.expenses.length} expenses &bull; ${this.state.goals.length} goals &bull; ${this.state.recurring.length} recurring bills</div>
           </div>
-          <div>
-            <label class="block text-xs font-bold text-slate-500 mb-1">Theme</label>
-            <select id="setTheme" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-sm">
-              <option value="light" ${s.theme === 'light' ? 'selected' : ''}>Light Mode</option>
-              <option value="dark" ${s.theme === 'dark' ? 'selected' : ''}>Dark Mode</option>
-              <option value="system" ${s.theme === 'system' ? 'selected' : ''}>System Default</option>
-            </select>
+          <button onclick="MM.openStorageSetupModal()" class="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold bg-indigo-600 text-white shrink-0">
+            <i data-lucide="hard-drive" class="w-4 h-4"></i><span>Change Location</span>
+          </button>
+        </div>
+
+        <form onsubmit="MM.saveSettingsForm(event)" class="glass-card rounded-3xl p-5 sm:p-6 space-y-4">
+          <h3 class="text-base font-extrabold text-slate-900 dark:text-white">App Preferences</h3>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label class="block text-xs font-bold text-slate-500 mb-1">Currency</label>
+              <select id="setCurr" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm">
+                ${Object.entries(this.CURRENCIES).map(([k, v]) => `<option value="${k}" ${s.currency === k ? 'selected' : ''}>${v.name}</option>`).join('')}
+              </select>
+            </div>
+            <div>
+              <label class="block text-xs font-bold text-slate-500 mb-1">Theme</label>
+              <select id="setTheme" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm">
+                <option value="light" ${s.theme === 'light' ? 'selected' : ''}>Light Mode</option>
+                <option value="dark" ${s.theme === 'dark' ? 'selected' : ''}>Dark Mode</option>
+                <option value="system" ${s.theme === 'system' ? 'selected' : ''}>System Default</option>
+              </select>
+            </div>
           </div>
           <div>
             <label class="block text-xs font-bold text-slate-500 mb-1">Overall Monthly Budget</label>
-            <input type="number" id="setBudget" value="${Number(s.overall_monthly_budget)}" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-sm font-mono-num">
+            <input type="number" id="setBudget" required min="1" value="${Number(s.overall_monthly_budget)}" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm font-mono-num">
           </div>
-          <button type="submit" class="px-6 py-2.5 rounded-xl text-xs font-bold bg-emerald-600 text-white">Save Preferences</button>
+          <button type="submit" class="w-full sm:w-auto px-6 py-2.5 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-500 text-white shadow-sm">Save Preferences</button>
         </form>
 
-        <div class="glass-card rounded-3xl p-6 space-y-4">
+        <div class="glass-card rounded-3xl p-5 sm:p-6 space-y-4">
           <div>
-            <h3 class="text-base font-extrabold text-slate-900 dark:text-white">Phone Storage Backup &amp; Restore</h3>
-            <p class="text-xs text-slate-500">Save a backup file to your phone's Downloads folder or restore from a previous backup.</p>
+            <h3 class="text-base font-extrabold text-slate-900 dark:text-white">Phone Backup &amp; Export</h3>
+            <p class="text-xs text-slate-500">Save a backup file to your phone or restore from a previous backup.</p>
           </div>
-          <div class="flex flex-wrap gap-3">
-            <button onclick="MM.openStorageSetupModal()" class="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold bg-indigo-600 text-white">
-              <i data-lucide="hard-drive" class="w-4 h-4"></i><span>Change Storage Location</span>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            <button onclick="MM.exportBackup()" class="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold bg-slate-900 dark:bg-slate-800 text-white">
+              <i data-lucide="download" class="w-4 h-4 text-emerald-400"></i><span>Save Backup (.json)</span>
             </button>
-            <button onclick="MM.exportBackup()" class="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold bg-slate-900 dark:bg-slate-800 text-white">
-              <i data-lucide="download" class="w-4 h-4 text-emerald-400"></i><span>Save Backup to Phone (.json)</span>
-            </button>
-            <label class="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold bg-emerald-600 text-white cursor-pointer">
-              <i data-lucide="upload" class="w-4 h-4"></i><span>Restore Backup</span>
+            <label class="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold bg-emerald-600 text-white cursor-pointer">
+              <i data-lucide="upload" class="w-4 h-4"></i><span>Restore Backup (.json)</span>
               <input type="file" accept=".json" class="hidden" onchange="MM.importBackup(event)">
             </label>
-            <button onclick="MM.clearDeviceData()" class="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold bg-rose-500/15 text-rose-500">
-              <i data-lucide="trash-2" class="w-4 h-4"></i><span>Clear All Data</span>
+            <button onclick="MM.exportCSV()" class="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold bg-slate-200 dark:bg-slate-800 text-slate-800 dark:text-slate-100">
+              <i data-lucide="file-spreadsheet" class="w-4 h-4"></i><span>Export Expenses (.csv)</span>
+            </button>
+            <button onclick="MM.clearDeviceData()" class="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold bg-rose-500/15 text-rose-500">
+              <i data-lucide="trash-2" class="w-4 h-4"></i><span>Clear All Device Data</span>
             </button>
           </div>
         </div>
@@ -685,7 +704,7 @@ window.MM = {
   // ================= MODALS & ACTIONS =================
   openModal(html) {
     const root = document.getElementById('modalRoot');
-    root.innerHTML = `<div class="w-full max-w-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl shadow-2xl p-6 animate-view">${html}</div>`;
+    root.innerHTML = `<div class="w-full max-w-lg max-h-[90vh] overflow-y-auto bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl shadow-2xl p-5 sm:p-6 animate-view">${html}</div>`;
     root.classList.remove('hidden');
     root.classList.add('flex');
   },
@@ -988,9 +1007,12 @@ window.MM = {
     this.state.settings.currency = document.getElementById('setCurr').value;
     this.state.settings.theme = document.getElementById('setTheme').value;
     this.state.settings.overall_monthly_budget = Number(document.getElementById('setBudget').value) || 50000;
+    localStorage.setItem('mm_theme', this.state.settings.theme);
     await MMDB.put('settings', this.state.settings);
+    await MMDB.syncToFolder();
     this.applyTheme();
-    this.toast('Preferences saved!', 'success');
+    this.renderCurrentTab();
+    this.toast('Settings saved!', 'success');
   },
 
   exportCSV() {
