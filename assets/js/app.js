@@ -1,14 +1,14 @@
 /**
- * MoneyManager Serverless Main Controller (Offline-First Mobile IndexedDB)
+ * MoneyManager Serverless Device-Storage Controller
+ * No Admin, No MySQL, No Login - 100% Stored on Phone / Device Storage.
  */
 
 window.MM = {
   state: {
-    user: null,
     settings: {
+      id: 1,
       currency: 'INR',
       theme: 'light',
-      date_format: 'DD/MM/YYYY',
       overall_monthly_budget: 50000,
       category_budgets: {},
     },
@@ -20,7 +20,6 @@ window.MM = {
   chartTab: 'daily',
   filters: { q: '', category: 'ALL', method: 'ALL', sort: 'newest' },
   reportPeriod: 'month',
-  authMode: 'login', // 'setup' | 'login' | 'register' | 'forgot'
 
   CURRENCIES: {
     INR: { symbol: '₹', locale: 'en-IN', name: 'Indian Rupee (INR)' },
@@ -38,257 +37,17 @@ window.MM = {
 
   async init() {
     await MMDB.init();
-    const users = await MMDB.getAll('users');
-    const savedUid = localStorage.getItem('mm_session_uid');
-
-    if (users.length === 0) {
-      this.showAuth('setup');
-      return;
-    }
-
-    if (savedUid) {
-      const u = await MMDB.get('users', Number(savedUid));
-      if (u && u.status === 'active') {
-        await this.enterApp(u);
-        return;
-      }
-    }
-
-    this.showAuth('login');
-  },
-
-  // ================= AUTH & SETUP =================
-  showAuth(mode) {
-    this.authMode = mode;
-    document.getElementById('appShell').classList.add('hidden');
-    document.getElementById('authRoot').classList.remove('hidden');
-    const card = document.getElementById('authCard');
-
-    const logo = `
-      <div class="flex flex-col items-center text-center mb-6">
-        <svg width="54" height="54" viewBox="0 0 100 100" fill="none" xmlns="http://www.w3.org/2000/svg" class="mb-3">
-          <rect width="100" height="100" rx="26" fill="#0B1323" stroke="#1E293B" stroke-width="2"/>
-          <path d="M 22 74 L 22 30 L 50 56 L 78 30 L 78 74" stroke="#10B981" stroke-width="9.5" stroke-linecap="round" stroke-linejoin="round"/>
-          <path d="M 33 74 L 33 46 L 50 61 L 67 46 L 67 74" stroke="#FFFFFF" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
-          <circle cx="50" cy="27" r="3.5" fill="#34D399"/>
-        </svg>`;
-
-    if (mode === 'setup') {
-      card.innerHTML = `
-        ${logo}
-          <h1 class="text-2xl font-extrabold text-white">Setup MoneyManager</h1>
-          <p class="text-xs text-slate-400 mt-1">100% Serverless &bull; Data stored safely on your mobile device</p>
-        </div>
-        <form onsubmit="MM.handleSetup(event)" class="space-y-3.5">
-          <div>
-            <label class="block text-xs font-semibold text-slate-300 mb-1">Master Admin Name</label>
-            <input type="text" id="authName" required value="Admin" class="w-full px-4 py-2.5 rounded-xl bg-slate-900/80 border border-slate-700 text-sm text-white">
-          </div>
-          <div>
-            <label class="block text-xs font-semibold text-slate-300 mb-1">Admin Email</label>
-            <input type="email" id="authEmail" required placeholder="admin@example.com" class="w-full px-4 py-2.5 rounded-xl bg-slate-900/80 border border-slate-700 text-sm text-white">
-          </div>
-          <div>
-            <label class="block text-xs font-semibold text-slate-300 mb-1">Admin Password (min 6 chars)</label>
-            <input type="password" id="authPass" required minlength="6" placeholder="••••••••" class="w-full px-4 py-2.5 rounded-xl bg-slate-900/80 border border-slate-700 text-sm text-white">
-          </div>
-          <button type="submit" class="w-full py-3.5 rounded-2xl bg-gradient-to-r from-emerald-500 to-teal-600 text-white font-extrabold text-sm shadow-lg">Create Admin &amp; Launch</button>
-        </form>
-      `;
-    } else if (mode === 'login') {
-      card.innerHTML = `
-        ${logo}
-          <h1 class="text-2xl font-extrabold text-white">Welcome Back</h1>
-          <p class="text-xs text-slate-400 mt-1">Serverless Mobile Finance &amp; Analytics</p>
-        </div>
-        <form onsubmit="MM.handleLogin(event)" class="space-y-4">
-          <div>
-            <label class="block text-xs font-semibold text-slate-300 mb-1">Email Address</label>
-            <input type="email" id="authEmail" required placeholder="you@example.com" class="w-full px-4 py-3 rounded-xl bg-slate-900/80 border border-slate-700 text-sm text-white">
-          </div>
-          <div>
-            <div class="flex justify-between mb-1">
-              <label class="text-xs font-semibold text-slate-300">Password</label>
-              <button type="button" onclick="MM.showAuth('forgot')" class="text-xs font-semibold text-emerald-400 hover:underline">Forgot password?</button>
-            </div>
-            <input type="password" id="authPass" required placeholder="••••••••" class="w-full px-4 py-3 rounded-xl bg-slate-900/80 border border-slate-700 text-sm text-white">
-          </div>
-          <button type="submit" class="w-full py-3.5 rounded-2xl bg-gradient-to-r from-emerald-500 to-teal-600 text-white font-extrabold text-sm shadow-lg">Sign In</button>
-        </form>
-        <div class="mt-5 pt-4 border-t border-slate-700/60 text-center text-xs text-slate-400">
-          Need an account? <button onclick="MM.showAuth('register')" class="text-emerald-400 font-bold ml-1 hover:underline">Create Account</button>
-        </div>
-      `;
-    } else if (mode === 'register') {
-      card.innerHTML = `
-        ${logo}
-          <h1 class="text-2xl font-extrabold text-white">Create Account</h1>
-          <p class="text-xs text-slate-400 mt-1">Stored locally on this mobile device</p>
-        </div>
-        <form onsubmit="MM.handleRegister(event)" class="space-y-3.5">
-          <div>
-            <label class="block text-xs font-semibold text-slate-300 mb-1">Full Name</label>
-            <input type="text" id="authName" required placeholder="John Doe" class="w-full px-4 py-2.5 rounded-xl bg-slate-900/80 border border-slate-700 text-sm text-white">
-          </div>
-          <div>
-            <label class="block text-xs font-semibold text-slate-300 mb-1">Email Address</label>
-            <input type="email" id="authEmail" required placeholder="you@example.com" class="w-full px-4 py-2.5 rounded-xl bg-slate-900/80 border border-slate-700 text-sm text-white">
-          </div>
-          <div>
-            <label class="block text-xs font-semibold text-slate-300 mb-1">Password (min 6 chars)</label>
-            <input type="password" id="authPass" required minlength="6" placeholder="••••••••" class="w-full px-4 py-2.5 rounded-xl bg-slate-900/80 border border-slate-700 text-sm text-white">
-          </div>
-          <button type="submit" class="w-full py-3.5 rounded-2xl bg-gradient-to-r from-emerald-500 to-teal-600 text-white font-extrabold text-sm shadow-lg">Register</button>
-        </form>
-        <div class="mt-5 pt-4 border-t border-slate-700/60 text-center text-xs text-slate-400">
-          Already registered? <button onclick="MM.showAuth('login')" class="text-emerald-400 font-bold ml-1 hover:underline">Sign In</button>
-        </div>
-      `;
-    } else if (mode === 'forgot') {
-      card.innerHTML = `
-        ${logo}
-          <h1 class="text-2xl font-extrabold text-white">Forgot Password</h1>
-          <p class="text-xs text-slate-400 mt-1">Send a reset code via configured EmailJS / Webhook</p>
-        </div>
-        <form onsubmit="MM.handleForgot(event)" class="space-y-4">
-          <div>
-            <label class="block text-xs font-semibold text-slate-300 mb-1">Registered Email</label>
-            <input type="email" id="authEmail" required placeholder="you@example.com" class="w-full px-4 py-3 rounded-xl bg-slate-900/80 border border-slate-700 text-sm text-white">
-          </div>
-          <button type="submit" class="w-full py-3.5 rounded-2xl bg-gradient-to-r from-emerald-500 to-teal-600 text-white font-extrabold text-sm shadow-lg">Send Reset Email</button>
-        </form>
-        <div class="mt-5 text-center text-xs">
-          <button onclick="MM.showAuth('login')" class="text-slate-400 hover:text-white">&larr; Back to Sign In</button>
-        </div>
-      `;
-    }
-  },
-
-  async handleSetup(e) {
-    e.preventDefault();
-    const name = document.getElementById('authName').value.trim();
-    const email = document.getElementById('authEmail').value.trim().toLowerCase();
-    const pass = document.getElementById('authPass').value;
-    const hash = await MMDB.hashPassword(pass);
-
-    const uid = await MMDB.add('users', {
-      name, email, password_hash: hash, role: 'admin', status: 'active', avatar_color: '#10B981',
-      last_login: new Date().toISOString(), created_at: new Date().toISOString()
-    });
-    await MMDB.createDefaultSettings(uid);
-    const smtp = await MMDB.get('smtp_settings', 1);
-    if (smtp) { smtp.admin_email = email; await MMDB.put('smtp_settings', smtp); }
-    await MMDB.logEvent('SYSTEM_INSTALLED', 'Admin Account Created', `Master Admin ${email} initialized local mobile storage.`, uid, email);
-
-    const user = await MMDB.get('users', uid);
-    await this.enterApp(user);
-  },
-
-  async handleLogin(e) {
-    e.preventDefault();
-    const email = document.getElementById('authEmail').value.trim().toLowerCase();
-    const pass = document.getElementById('authPass').value;
-    const hash = await MMDB.hashPassword(pass);
-    const users = await MMDB.getAll('users');
-    const user = users.find(u => u.email === email);
-
-    if (!user || user.password_hash !== hash) {
-      await MMDB.logEvent('AUTH_LOGIN_FAILED', 'Failed Login', `Failed login attempt for ${email}.`, user?.id || null, email);
-      this.toast('Invalid email or password.', 'error');
-      return;
-    }
-    if (user.status !== 'active') {
-      this.toast('Account suspended by Administrator.', 'error');
-      return;
-    }
-    user.last_login = new Date().toISOString();
-    await MMDB.put('users', user);
-    await MMDB.logEvent('AUTH_LOGIN_SUCCESS', 'User Signed In', `${user.name} signed in.`, user.id, user.email);
-    await this.enterApp(user);
-  },
-
-  async handleRegister(e) {
-    e.preventDefault();
-    const name = document.getElementById('authName').value.trim();
-    const email = document.getElementById('authEmail').value.trim().toLowerCase();
-    const pass = document.getElementById('authPass').value;
-    const users = await MMDB.getAll('users');
-    if (users.some(u => u.email === email)) {
-      this.toast('Email already exists.', 'error');
-      return;
-    }
-    const hash = await MMDB.hashPassword(pass);
-    const uid = await MMDB.add('users', {
-      name, email, password_hash: hash, role: 'user', status: 'active', avatar_color: '#6366F1',
-      last_login: new Date().toISOString(), created_at: new Date().toISOString()
-    });
-    await MMDB.createDefaultSettings(uid);
-    await MMDB.logEvent('USER_REGISTERED', 'New User Registered', `${name} (${email}) registered.`, uid, email, true);
-    const user = await MMDB.get('users', uid);
-    await this.enterApp(user);
-  },
-
-  async handleForgot(e) {
-    e.preventDefault();
-    const email = document.getElementById('authEmail').value.trim().toLowerCase();
-    const users = await MMDB.getAll('users');
-    const user = users.find(u => u.email === email && u.status === 'active');
-    if (!user) {
-      this.toast('If that account exists, a reset email was triggered.', 'info');
-      return;
-    }
-    const tempPass = 'MM' + Math.random().toString(36).slice(2, 8).toUpperCase();
-    const res = await MMDB.sendEmail(email, 'MoneyManager Password Reset', `Hi ${user.name},\n\nYour temporary password is: ${tempPass}\nPlease sign in and ask Admin to update it if needed.`);
-    if (res.ok) {
-      user.password_hash = await MMDB.hashPassword(tempPass);
-      await MMDB.put('users', user);
-      await MMDB.logEvent('PASSWORD_RESET_SENT', 'Password Reset Email Sent', `Temporary password emailed to ${email}.`, user.id, email, true);
-      this.toast('Temporary password sent to your email!', 'success');
-      this.showAuth('login');
-    } else {
-      this.toast(res.error || 'Email not configured. Ask the Admin to reset your password.', 'error');
-    }
-  },
-
-  async enterApp(user) {
-    this.state.user = user;
-    localStorage.setItem('mm_session_uid', String(user.id));
-    document.getElementById('authRoot').classList.add('hidden');
-    document.getElementById('appShell').classList.remove('hidden');
-
-    const isAdmin = user.role === 'admin';
-    document.getElementById('adminBadge').classList.toggle('hidden', !isAdmin);
-    document.getElementById('adminNavGroup').classList.toggle('hidden', !isAdmin);
-    document.getElementById('mobileAdminBtn').classList.toggle('hidden', !isAdmin);
-    document.getElementById('mobileSettingsBtn').classList.toggle('hidden', isAdmin);
-    document.getElementById('userAvatar').textContent = user.name.charAt(0).toUpperCase();
-    document.getElementById('userAvatar').style.background = user.avatar_color || '#10B981';
-    document.getElementById('userNameLbl').textContent = user.name;
-    document.getElementById('userEmailLbl').textContent = user.email;
-
     await this.refreshState();
     this.applyTheme();
     this.switchTab('dashboard');
   },
 
-  logout() {
-    localStorage.removeItem('mm_session_uid');
-    this.state.user = null;
-    this.showAuth('login');
-  },
-
   async refreshState() {
-    if (!this.state.user) return;
-    const uid = this.state.user.id;
-    let s = await MMDB.get('user_settings', uid);
-    if (!s) {
-      await MMDB.createDefaultSettings(uid);
-      s = await MMDB.get('user_settings', uid);
-    }
-    this.state.settings = s;
-    this.state.expenses = (await MMDB.getByUser('expenses', uid)).sort((a, b) => (b.expense_date || '').localeCompare(a.expense_date || ''));
-    this.state.recurring = await MMDB.getByUser('recurring_expenses', uid);
-    this.state.goals = await MMDB.getByUser('savings_goals', uid);
+    const s = await MMDB.get('settings', 1);
+    if (s) this.state.settings = s;
+    this.state.expenses = (await MMDB.getAll('expenses')).sort((a, b) => (b.expense_date || '').localeCompare(a.expense_date || ''));
+    this.state.recurring = await MMDB.getAll('recurring_expenses');
+    this.state.goals = await MMDB.getAll('savings_goals');
   },
 
   applyTheme() {
@@ -301,7 +60,7 @@ window.MM = {
     const isDark = document.documentElement.classList.contains('dark');
     this.state.settings.theme = isDark ? 'light' : 'dark';
     localStorage.setItem('mm_theme', this.state.settings.theme);
-    await MMDB.put('user_settings', this.state.settings);
+    await MMDB.put('settings', this.state.settings);
     this.applyTheme();
     this.renderCurrentTab();
   },
@@ -352,7 +111,6 @@ window.MM = {
     else if (this.activeTab === 'recurring') this.renderRecurring(main);
     else if (this.activeTab === 'reports') this.renderReports(main);
     else if (this.activeTab === 'settings') this.renderSettings(main);
-    else if (this.activeTab === 'admin' && this.state.user?.role === 'admin') window.MMAdmin.render(main);
     lucide.createIcons();
   },
 
@@ -383,7 +141,7 @@ window.MM = {
         <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div>
             <h2 class="text-2xl sm:text-3xl font-extrabold text-slate-900 dark:text-white tracking-tight">Financial Overview</h2>
-            <p class="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-0.5">Welcome back, <strong>${this.esc(this.state.user.name)}</strong>. Saved on device storage.</p>
+            <p class="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-0.5">All expenses &amp; budgets are stored privately on your phone / device.</p>
           </div>
           <div class="flex items-center gap-2">
             ${exps.length === 0 ? `
@@ -728,14 +486,14 @@ window.MM = {
     MMCharts.renderDashboardChart('repMonthChart', 'monthly', exps, v => this.fmtCurrency(v));
   },
 
-  // ================= SETTINGS =================
+  // ================= SETTINGS & PHONE BACKUP =================
   renderSettings(main) {
     const s = this.state.settings;
     main.innerHTML = `
       <div class="space-y-6 max-w-2xl animate-view">
         <div>
-          <h2 class="text-2xl font-extrabold text-slate-900 dark:text-white">Preferences &amp; Mobile Storage</h2>
-          <p class="text-xs text-slate-500">All data is stored in your mobile device's IndexedDB.</p>
+          <h2 class="text-2xl font-extrabold text-slate-900 dark:text-white">Preferences &amp; Device Backup</h2>
+          <p class="text-xs text-slate-500">All data is stored locally on your phone / device storage.</p>
         </div>
 
         <form onsubmit="MM.saveSettingsForm(event)" class="glass-card rounded-3xl p-6 space-y-4">
@@ -759,8 +517,59 @@ window.MM = {
           </div>
           <button type="submit" class="px-6 py-2.5 rounded-xl text-xs font-bold bg-emerald-600 text-white">Save Preferences</button>
         </form>
+
+        <div class="glass-card rounded-3xl p-6 space-y-4">
+          <div>
+            <h3 class="text-base font-extrabold text-slate-900 dark:text-white">Phone Storage Backup &amp; Restore</h3>
+            <p class="text-xs text-slate-500">Save a backup file to your phone's Downloads folder or restore from a previous backup.</p>
+          </div>
+          <div class="flex flex-wrap gap-3">
+            <button onclick="MM.exportBackup()" class="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold bg-slate-900 dark:bg-slate-800 text-white">
+              <i data-lucide="download" class="w-4 h-4 text-emerald-400"></i><span>Save Backup to Phone (.json)</span>
+            </button>
+            <label class="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold bg-emerald-600 text-white cursor-pointer">
+              <i data-lucide="upload" class="w-4 h-4"></i><span>Restore Backup</span>
+              <input type="file" accept=".json" class="hidden" onchange="MM.importBackup(event)">
+            </label>
+            <button onclick="MM.clearDeviceData()" class="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold bg-rose-500/15 text-rose-500">
+              <i data-lucide="trash-2" class="w-4 h-4"></i><span>Clear All Data</span>
+            </button>
+          </div>
+        </div>
       </div>
     `;
+  },
+
+  async exportBackup() {
+    const dump = await MMDB.exportAll();
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([JSON.stringify(dump, null, 2)], { type: 'application/json' }));
+    a.download = `moneymanager-backup-${this.todayStr()}.json`;
+    a.click();
+    this.toast('Backup saved to device!', 'success');
+  },
+
+  async importBackup(e) {
+    const file = e.target.files[0];
+    if (!file) return;
+    try {
+      const dump = JSON.parse(await file.text());
+      await MMDB.importAll(dump);
+      await this.refreshState();
+      this.applyTheme();
+      this.toast('Backup restored!', 'success');
+      this.renderCurrentTab();
+    } catch (err) {
+      this.toast('Restore failed: ' + err.message, 'error');
+    }
+  },
+
+  async clearDeviceData() {
+    if (!confirm('Clear all expenses, goals, and bills from this device?')) return;
+    await MMDB.clearAll();
+    await this.refreshState();
+    this.toast('All device data cleared.', 'info');
+    this.renderCurrentTab();
   },
 
   // ================= MODALS & ACTIONS =================
@@ -824,11 +633,9 @@ window.MM = {
 
   async submitExpense(e, id) {
     e.preventDefault();
-    const uid = this.state.user.id;
     const now = Date.now();
-    const item = {
+    await MMDB.put('expenses', {
       id: id || MMDB.uid('exp'),
-      user_id: uid,
       title: document.getElementById('expTitle').value.trim(),
       amount: Number(document.getElementById('expAmt').value),
       expense_date: document.getElementById('expDate').value,
@@ -837,10 +644,8 @@ window.MM = {
       description: document.getElementById('expDesc').value.trim(),
       created_at: now,
       updated_at: now,
-    };
-    await MMDB.put('expenses', item);
-    await MMDB.logEvent(id ? 'EXPENSE_UPDATED' : 'EXPENSE_ADDED', id ? 'Expense Updated' : 'New Expense Added', `${this.state.user.name} saved '${item.title}' (${item.amount}).`, uid, this.state.user.email);
-    this.toast('Expense saved!', 'success');
+    });
+    this.toast('Expense saved to device!', 'success');
     this.closeModal();
     await this.refreshState();
     this.renderCurrentTab();
@@ -849,14 +654,12 @@ window.MM = {
   async deleteExpense(id) {
     if (!confirm('Delete this expense?')) return;
     await MMDB.del('expenses', id);
-    await MMDB.logEvent('EXPENSE_DELETED', 'Expense Deleted', `Deleted expense ${id}.`, this.state.user.id, this.state.user.email);
     this.toast('Expense deleted', 'info');
     await this.refreshState();
     this.renderCurrentTab();
   },
 
   async loadSampleData() {
-    const uid = this.state.user.id;
     const now = Date.now();
     const samples = [
       ['Artisan Coffee & Croissant', 420, 'Food', 0, 'UPI'],
@@ -871,12 +674,12 @@ window.MM = {
       const d = new Date();
       d.setDate(d.getDate() - s[3]);
       await MMDB.put('expenses', {
-        id: MMDB.uid('exp'), user_id: uid, title: s[0], amount: s[1], category: s[2],
+        id: MMDB.uid('exp'), title: s[0], amount: s[1], category: s[2],
         expense_date: d.toISOString().slice(0, 10), payment_method: s[4], description: 'Sample', created_at: now, updated_at: now
       });
     }
     await MMDB.put('savings_goals', {
-      id: MMDB.uid('goal'), user_id: uid, name: 'Emergency Reserve Fund', target_amount: 100000, current_amount: 42000, color: '#10B981', created_at: now
+      id: MMDB.uid('goal'), name: 'Emergency Reserve Fund', target_amount: 100000, current_amount: 42000, color: '#10B981', created_at: now
     });
     this.toast('Sample data loaded!', 'success');
     await this.refreshState();
@@ -913,7 +716,6 @@ window.MM = {
     e.preventDefault();
     await MMDB.put('savings_goals', {
       id: MMDB.uid('goal'),
-      user_id: this.state.user.id,
       name: document.getElementById('gName').value.trim(),
       target_amount: Number(document.getElementById('gTarget').value),
       current_amount: Number(document.getElementById('gCurr').value),
@@ -952,7 +754,7 @@ window.MM = {
       cats[inp.dataset.catBudget] = Number(inp.value) || 0;
     });
     this.state.settings.category_budgets = cats;
-    await MMDB.put('user_settings', this.state.settings);
+    await MMDB.put('settings', this.state.settings);
     this.toast('Budget limits saved!', 'success');
     this.renderCurrentTab();
   },
@@ -1004,7 +806,6 @@ window.MM = {
     e.preventDefault();
     await MMDB.put('recurring_expenses', {
       id: MMDB.uid('rec'),
-      user_id: this.state.user.id,
       title: document.getElementById('rTitle').value.trim(),
       amount: Number(document.getElementById('rAmt').value),
       frequency: document.getElementById('rFreq').value,
@@ -1033,7 +834,7 @@ window.MM = {
     const r = await MMDB.get('recurring_expenses', id);
     if (!r) return;
     await MMDB.put('expenses', {
-      id: MMDB.uid('exp'), user_id: this.state.user.id, title: r.title, amount: r.amount,
+      id: MMDB.uid('exp'), title: r.title, amount: r.amount,
       category: r.category, expense_date: this.todayStr(), payment_method: r.payment_method || 'UPI',
       description: 'Recurring bill', created_at: Date.now(), updated_at: Date.now()
     });
@@ -1077,7 +878,7 @@ window.MM = {
     this.state.settings.currency = document.getElementById('setCurr').value;
     this.state.settings.theme = document.getElementById('setTheme').value;
     this.state.settings.overall_monthly_budget = Number(document.getElementById('setBudget').value) || 50000;
-    await MMDB.put('user_settings', this.state.settings);
+    await MMDB.put('settings', this.state.settings);
     this.applyTheme();
     this.toast('Preferences saved!', 'success');
   },

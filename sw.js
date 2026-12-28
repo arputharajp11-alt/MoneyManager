@@ -1,4 +1,4 @@
-const CACHE_NAME = 'moneymanager-v1';
+const CACHE_NAME = 'moneymanager-v2';
 const ASSETS = [
   './',
   './index.html',
@@ -6,7 +6,6 @@ const ASSETS = [
   './assets/css/app.css',
   './assets/js/db.js',
   './assets/js/charts.js',
-  './assets/js/admin.js',
   './assets/js/app.js'
 ];
 

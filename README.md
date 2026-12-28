@@ -1,12 +1,9 @@
-# MoneyManager (Serverless Mobile Edition)
+# MoneyManager (100% Serverless & Device Storage)
 
-A **100% serverless**, offline-first personal finance & expense tracker powered by **Mobile/Browser IndexedDB Storage**, ready for **Cloudflare Workers / Pages**, **GitHub Pages**, **Netlify**, or **Vercel** with zero backend server required.
+A clean, high-clarity personal expense tracker that runs **100% on your phone or browser** with **no server, no MySQL, no admin, and no login**.
 
-## Key Features
-- **Serverless & Mobile-First Storage**: All users, expenses, budgets, savings goals, recurring bills, and event logs are stored directly on your mobile device using persistent **IndexedDB** (`MoneyManagerMobileDB`) with PWA offline support (`manifest.json` + `sw.js`).
-- **Cloudflare Ready**: Includes `wrangler.jsonc` configured for static asset deployment (`"directory": "."`).
-- **High-End Graphics**: Chart.js 4 gradient area, bar, and doughnut charts + SVG radial progress gauges + Dark/Light glassmorphic UI.
-- **1-Admin Control Center**:
-  - Manage users, reset any user's password, suspend/activate/delete accounts.
-  - **Mobile DB Manager**: Browse all IndexedDB stores, delete records, and export/restore full JSON backups.
-  - **Frontend Email & Alerts**: Configure **EmailJS** or a **Custom SMTP Webhook** for Forgot Password emails and All-Event Admin alerts.
+## Features
+- **Phone / Device Storage**: All expenses, budgets, savings goals, and recurring bills are stored directly on your device using persistent **IndexedDB** (`MoneyManagerDeviceDB`), with offline PWA support (`manifest.json` + `sw.js`).
+- **High-End Graphics**: Chart.js 4 gradient area, bar, and doughnut charts + SVG radial budget & savings gauges + Dark/Light glassmorphic UI.
+- **Phone Backup & Restore**: Save a `.json` backup file to your phone's storage or export `.csv` anytime from **Settings & Backup**.
+- **Instant Hosting**: Static HTML/CSS/JS — works directly on **Cloudflare Pages** (Direct Upload or Git), **GitHub Pages**, **Netlify**, or **Vercel**.
