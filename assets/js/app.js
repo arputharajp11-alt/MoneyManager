@@ -39,7 +39,11 @@ window.MM = {
     await MMDB.init();
     await this.refreshState();
     this.applyTheme();
+    this.updateStorageBadge();
     this.switchTab('dashboard');
+    if (!this.state.settings.onboarding_completed) {
+      this.openStorageSetupModal(true);
+    }
   },
 
   async refreshState() {
@@ -48,6 +52,109 @@ window.MM = {
     this.state.expenses = (await MMDB.getAll('expenses')).sort((a, b) => (b.expense_date || '').localeCompare(a.expense_date || ''));
     this.state.recurring = await MMDB.getAll('recurring_expenses');
     this.state.goals = await MMDB.getAll('savings_goals');
+    this.updateStorageBadge();
+    await MMDB.syncToFolder();
+  },
+
+  updateStorageBadge() {
+    const badge = document.getElementById('storageBadge');
+    if (!badge) return;
+    if (this.state.settings.storage_location === 'folder' && this.state.settings.folder_name) {
+      badge.textContent = `Folder: ${this.state.settings.folder_name}`;
+    } else {
+      badge.textContent = 'Phone / Device';
+    }
+  },
+
+  openStorageSetupModal(isFirstLaunch = false) {
+    const folderOk = MMDB.isFolderSupported();
+    this.openModal(`
+      <div class="space-y-4">
+        <div class="flex items-center gap-3">
+          <div class="w-11 h-11 rounded-2xl bg-emerald-500/15 text-emerald-500 flex items-center justify-center shrink-0">
+            <i data-lucide="hard-drive" class="w-6 h-6"></i>
+          </div>
+          <div>
+            <h3 class="text-lg font-extrabold text-slate-900 dark:text-white">Choose Data Storage Location</h3>
+            <p class="text-xs text-slate-500">100% private. Choose where MoneyManager saves your data.</p>
+          </div>
+        </div>
+
+        <div class="space-y-2.5">
+          <button onclick="MM.selectStorage('device')" class="w-full text-left p-4 rounded-2xl border-2 border-emerald-500/60 bg-emerald-500/10 hover:bg-emerald-500/15 transition-all flex items-start gap-3">
+            <i data-lucide="smartphone" class="w-5 h-5 text-emerald-500 shrink-0 mt-0.5"></i>
+            <div>
+              <div class="font-extrabold text-sm text-slate-900 dark:text-white flex items-center gap-2">
+                <span>Phone / Device Storage</span>
+                <span class="px-2 py-0.5 rounded-full text-[10px] bg-emerald-500 text-white">Recommended</span>
+              </div>
+              <p class="text-xs text-slate-500 dark:text-slate-400 mt-0.5">Saves directly on your phone or browser (IndexedDB). Works offline on all devices.</p>
+            </div>
+          </button>
+
+          <button onclick="MM.selectStorage('folder')" class="w-full text-left p-4 rounded-2xl border border-slate-200 dark:border-slate-700 hover:border-indigo-500/60 hover:bg-indigo-500/5 transition-all flex items-start gap-3 ${folderOk ? '' : 'opacity-60'}">
+            <i data-lucide="folder-open" class="w-5 h-5 text-indigo-500 shrink-0 mt-0.5"></i>
+            <div>
+              <div class="font-extrabold text-sm text-slate-900 dark:text-white">Choose a Folder on Device</div>
+              <p class="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                ${folderOk ? 'Auto-syncs a JSON ledger file inside a folder you pick.' : 'Not supported on this mobile browser — use Phone / Device Storage instead.'}
+              </p>
+            </div>
+          </button>
+
+          <label class="w-full text-left p-4 rounded-2xl border border-slate-200 dark:border-slate-700 hover:border-amber-500/60 hover:bg-amber-500/5 transition-all flex items-start gap-3 cursor-pointer">
+            <i data-lucide="upload" class="w-5 h-5 text-amber-500 shrink-0 mt-0.5"></i>
+            <div>
+              <div class="font-extrabold text-sm text-slate-900 dark:text-white">Import Existing Backup (.json)</div>
+              <p class="text-xs text-slate-500 dark:text-slate-400 mt-0.5">Restore your expenses and settings from a backup file on your phone.</p>
+            </div>
+            <input type="file" accept=".json" class="hidden" onchange="MM.importAndCompleteSetup(event)">
+          </label>
+        </div>
+
+        ${!isFirstLaunch ? `
+          <div class="flex justify-end pt-1">
+            <button onclick="MM.closeModal()" class="px-4 py-2 rounded-xl text-xs font-bold bg-slate-200 dark:bg-slate-800">Close</button>
+          </div>
+        ` : ''}
+      </div>
+    `);
+    lucide.createIcons();
+  },
+
+  async selectStorage(type) {
+    if (type === 'folder') {
+      try {
+        const folderName = await MMDB.pickFolder();
+        this.state.settings.storage_location = 'folder';
+        this.state.settings.folder_name = folderName;
+        this.state.settings.onboarding_completed = true;
+        await MMDB.put('settings', this.state.settings);
+        this.updateStorageBadge();
+        this.closeModal();
+        this.toast(`Connected to folder: ${folderName}`, 'success');
+      } catch (err) {
+        if (err.name !== 'AbortError') {
+          this.toast(err.message || 'Could not open folder picker.', 'error');
+        }
+      }
+      return;
+    }
+
+    this.state.settings.storage_location = 'device';
+    this.state.settings.folder_name = '';
+    this.state.settings.onboarding_completed = true;
+    await MMDB.put('settings', this.state.settings);
+    this.updateStorageBadge();
+    this.closeModal();
+    this.toast('Using Phone / Device Storage!', 'success');
+  },
+
+  async importAndCompleteSetup(e) {
+    await this.importBackup(e);
+    this.state.settings.onboarding_completed = true;
+    await MMDB.put('settings', this.state.settings);
+    this.closeModal();
   },
 
   applyTheme() {
@@ -524,6 +631,9 @@ window.MM = {
             <p class="text-xs text-slate-500">Save a backup file to your phone's Downloads folder or restore from a previous backup.</p>
           </div>
           <div class="flex flex-wrap gap-3">
+            <button onclick="MM.openStorageSetupModal()" class="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold bg-indigo-600 text-white">
+              <i data-lucide="hard-drive" class="w-4 h-4"></i><span>Change Storage Location</span>
+            </button>
             <button onclick="MM.exportBackup()" class="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold bg-slate-900 dark:bg-slate-800 text-white">
               <i data-lucide="download" class="w-4 h-4 text-emerald-400"></i><span>Save Backup to Phone (.json)</span>
             </button>

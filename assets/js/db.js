@@ -51,6 +51,9 @@ window.MMDB = {
         id: 1,
         currency: 'INR',
         theme: 'light',
+        storage_location: 'device', // 'device' | 'folder'
+        folder_name: '',
+        onboarding_completed: false,
         overall_monthly_budget: 50000,
         category_budgets: {
           Food: 12000, Transportation: 5000, Shopping: 6000, Education: 3000,
@@ -58,6 +61,34 @@ window.MMDB = {
         },
         updated_at: new Date().toISOString(),
       });
+    }
+  },
+
+  dirHandle: null,
+
+  isFolderSupported() {
+    return typeof window.showDirectoryPicker === 'function';
+  },
+
+  async pickFolder() {
+    if (!this.isFolderSupported()) {
+      throw new Error('Folder picker is not supported on this browser. Please use Phone / Device Storage.');
+    }
+    this.dirHandle = await window.showDirectoryPicker({ mode: 'readwrite' });
+    await this.syncToFolder();
+    return this.dirHandle.name;
+  },
+
+  async syncToFolder() {
+    if (!this.dirHandle) return;
+    try {
+      const fileHandle = await this.dirHandle.getFileHandle('moneymanager-data.json', { create: true });
+      const writable = await fileHandle.createWritable();
+      const dump = await this.exportAll();
+      await writable.write(JSON.stringify(dump, null, 2));
+      await writable.close();
+    } catch {
+      // Permission may expire across reloads; keep IndexedDB as primary
     }
   },
 
