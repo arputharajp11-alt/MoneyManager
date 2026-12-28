@@ -1,0 +1,6 @@
+config.php
+db/*.sqlite
+db/*.db
+*.log
+.DS_Store
+Thumbs.db
