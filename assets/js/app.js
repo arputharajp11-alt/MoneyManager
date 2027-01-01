@@ -44,6 +44,18 @@ window.MM = {
     SGD: { symbol: 'SG$', locale: 'en-SG', name: 'Singapore Dollar (SGD)' },
   },
   CATEGORIES: ['Food', 'Transportation', 'Shopping', 'Education', 'Entertainment', 'Bills', 'Health', 'Travel', 'Personal', 'Other'],
+  CATEGORY_CODES: {
+    Food: 'F',
+    Transportation: 'T',
+    Shopping: 'S',
+    Education: 'ED',
+    Entertainment: 'E',
+    Bills: 'B',
+    Health: 'H',
+    Travel: 'TR',
+    Personal: 'P',
+    Other: 'O',
+  },
   INCOME_SOURCES: ['Salary', 'Freelance', 'Business', 'Investments', 'Gift', 'Refund', 'Rental', 'Other'],
   METHODS: ['UPI', 'Cash', 'Debit Card', 'Credit Card', 'Bank Transfer', 'Other'],
   CATEGORY_KEYWORDS: {
@@ -70,6 +82,9 @@ window.MM = {
   inferCategory(title) {
     const t = String(title || '').trim().toLowerCase();
     if (!t) return 'Other';
+    // 0. Exact letter/code shortcut (e.g. 'f' -> Food, 'tr' -> Travel)
+    const codeMatch = this.CATEGORIES.find(c => (this.CATEGORY_CODES[c] || '').toLowerCase() === t);
+    if (codeMatch) return codeMatch;
     // 1. Check user's past expenses first (learned preference)
     const past = this.state.expenses.find(e => (e.title || '').trim().toLowerCase() === t && e.category);
     if (past && this.CATEGORIES.includes(past.category)) return past.category;
@@ -77,6 +92,9 @@ window.MM = {
     for (const [cat, words] of Object.entries(this.CATEGORY_KEYWORDS)) {
       if (words.some(w => t.includes(w))) return cat;
     }
+    // 3. Prefix match on category name (e.g. 'tra' -> Transportation)
+    const prefixMatch = this.CATEGORIES.find(c => c.toLowerCase().startsWith(t));
+    if (prefixMatch) return prefixMatch;
     return 'Other';
   },
 
@@ -1788,67 +1806,215 @@ window.MM = {
     this._expCatManual = Boolean(editId);
     const exp = editId ? this.state.expenses.find(e => e.id === editId) : null;
     const defaultMethod = exp?.payment_method || this.state.settings.default_payment_method || 'UPI';
+    const currCode = this.state.settings.currency || 'INR';
+    const currSym = (this.CURRENCIES[currCode] || this.CURRENCIES.INR).symbol;
+    this._selectedExpCat = exp?.category || 'Food';
+    this._recommendedExpCat = null;
+    this._selectedExpMethod = defaultMethod;
+    this._expCatFilter = '';
+
     this.openModal(`
-      <h3 class="text-lg font-extrabold text-slate-900 dark:text-white mb-4">${exp ? 'Edit Expense' : 'Add New Expense'}</h3>
-      <form onsubmit="MM.submitExpense(event, '${editId}')" class="space-y-3">
-        <div>
-          <label class="block text-xs font-bold text-slate-500 mb-1">Title</label>
-          <input type="text" id="expTitle" required value="${exp ? this.esc(exp.title) : ''}" oninput="MM.onExpenseTitleInput()" placeholder="e.g. Coffee, Uber, Electricity Bill" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-sm">
-        </div>
-        <div class="grid grid-cols-2 gap-3">
+      <div class="space-y-4">
+        <div class="flex items-start justify-between gap-2">
           <div>
-            <label class="block text-xs font-bold text-slate-500 mb-1">Amount</label>
-            <input type="number" step="0.01" id="expAmt" required value="${exp ? Number(exp.amount) : ''}" oninput="MM.updateExpenseCategoryHint()" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-sm font-mono-num">
+            <h3 class="text-xl font-extrabold text-slate-900 dark:text-white">${exp ? 'Edit Expense' : 'Add Daily Expense'}</h3>
+            <p class="text-xs text-slate-500 mt-0.5">Fill in transaction details. Synced to your Cloudflare D1 account.</p>
           </div>
-          <div>
-            <label class="block text-xs font-bold text-slate-500 mb-1">Date</label>
-            <input type="date" id="expDate" required value="${exp ? this.esc(exp.expense_date) : this.todayStr()}" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-sm">
-          </div>
+          <button type="button" onclick="MM.closeModal()" class="p-1.5 rounded-xl text-slate-400 hover:text-slate-700 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800">
+            <i data-lucide="x" class="w-5 h-5"></i>
+          </button>
         </div>
-        <div class="grid grid-cols-2 gap-3">
+
+        <form onsubmit="MM.submitExpense(event, '${editId}')" class="space-y-4">
+          <input type="hidden" id="expCat" value="${this.esc(this._selectedExpCat)}">
+          <input type="hidden" id="expMethod" value="${this.esc(this._selectedExpMethod)}">
+
+          <!-- Big Amount Input -->
           <div>
-            <div class="flex items-center justify-between mb-1">
-              <label class="block text-xs font-bold text-slate-500">Category</label>
-              <span id="expAutoCatBadge" class="hidden text-[10px] font-extrabold text-emerald-500">Auto</span>
+            <label class="block text-xs font-extrabold text-slate-700 dark:text-slate-300 mb-1.5">Amount (${this.esc(currCode)}) <span class="text-rose-500">*</span></label>
+            <div class="relative flex items-center">
+              <span class="absolute left-4 text-xl font-extrabold text-slate-400 pointer-events-none">${this.esc(currSym)}</span>
+              <input type="number" step="0.01" min="0.01" id="expAmt" required value="${exp ? Number(exp.amount) : ''}" oninput="MM.updateExpenseCategoryHint()" placeholder="0.00" class="w-full pl-11 pr-4 py-3.5 rounded-2xl bg-slate-100 dark:bg-slate-800/90 border border-slate-200 dark:border-slate-700 text-2xl font-extrabold font-mono-num text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500">
             </div>
-            <select id="expCat" onchange="MM._expCatManual=true; MM.updateExpenseCategoryHint()" class="w-full px-3 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-sm">
-              ${this.CATEGORIES.map(c => `<option value="${c}" ${exp && exp.category === c ? 'selected' : ''}>${c}</option>`).join('')}
-            </select>
           </div>
+
+          <!-- Expense Title / Merchant + Auto-Recommendation -->
           <div>
-            <label class="block text-xs font-bold text-slate-500 mb-1">Payment Method</label>
-            <select id="expMethod" class="w-full px-3 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-sm">
-              ${this.METHODS.map(m => `<option value="${m}" ${defaultMethod === m ? 'selected' : ''}>${m}</option>`).join('')}
-            </select>
+            <div class="flex items-center justify-between gap-2 mb-1.5">
+              <label class="block text-xs font-extrabold text-slate-700 dark:text-slate-300">Expense Title / Merchant <span class="text-rose-500">*</span></label>
+              <span class="text-[11px] font-bold text-emerald-600 dark:text-emerald-400 flex items-center gap-1">
+                <i data-lucide="sparkles" class="w-3 h-3"></i> Tip: e.g. "f" suggests Food
+              </span>
+            </div>
+            <input type="text" id="expTitle" required value="${exp ? this.esc(exp.title) : ''}" oninput="MM.onExpenseTitleInput()" placeholder="e.g. Train, Coffee, Electricity Bill" class="w-full px-4 py-3 rounded-2xl bg-white dark:bg-slate-800/90 border-2 border-emerald-500/70 text-sm font-semibold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500">
+
+            <div id="expRecBanner" class="hidden mt-2.5 px-3.5 py-2.5 rounded-2xl bg-emerald-500/10 border border-emerald-500/25 flex items-center justify-between gap-2">
+              <div class="flex items-center gap-2 min-w-0">
+                <i data-lucide="sparkles" class="w-4 h-4 text-emerald-500 shrink-0"></i>
+                <div class="text-xs leading-tight">
+                  <div class="text-slate-500 dark:text-slate-400">Recommended Category:</div>
+                  <div id="expRecLabel" class="font-extrabold text-emerald-600 dark:text-emerald-400"></div>
+                </div>
+              </div>
+              <button type="button" onclick="MM.applyRecommendedCategory()" class="px-3.5 py-2 rounded-xl text-xs font-extrabold bg-emerald-600 hover:bg-emerald-500 text-white shrink-0 inline-flex items-center gap-1 shadow-sm">
+                <i data-lucide="check" class="w-3.5 h-3.5"></i><span>Apply Category</span>
+              </button>
+            </div>
           </div>
-        </div>
-        <div id="expCatHint" class="text-[11px] font-semibold px-3 py-2 rounded-xl bg-slate-100 dark:bg-slate-800/80 text-slate-600 dark:text-slate-300"></div>
-        <div>
-          <label class="block text-xs font-bold text-slate-500 mb-1">Notes (Optional)</label>
-          <input type="text" id="expDesc" value="${exp ? this.esc(exp.description || '') : ''}" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-sm">
-        </div>
-        <div class="flex justify-end gap-2 pt-3">
-          <button type="button" onclick="MM.closeModal()" class="px-4 py-2 rounded-xl text-xs font-bold bg-slate-200 dark:bg-slate-800">Cancel</button>
-          <button type="submit" class="px-5 py-2 rounded-xl text-xs font-bold bg-emerald-600 text-white">Save Expense</button>
-        </div>
-      </form>
+
+          <!-- Category Selection Grid -->
+          <div class="space-y-2">
+            <div class="flex items-center justify-between">
+              <span class="text-xs font-extrabold text-slate-700 dark:text-slate-300 inline-flex items-center gap-1.5">
+                <i data-lucide="tag" class="w-3.5 h-3.5 text-emerald-500"></i> Category Selection
+              </span>
+              <span class="text-xs text-slate-500">Selected: <strong id="expSelectedCatLabel" class="text-slate-900 dark:text-white">${this.esc(this._selectedExpCat)}</strong></span>
+            </div>
+
+            <div class="relative">
+              <i data-lucide="search" class="w-3.5 h-3.5 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"></i>
+              <input type="text" id="expCatSearch" oninput="MM._expCatFilter=this.value; MM.renderExpenseCategoryGrid()" placeholder="Type category or letter (e.g. 'f' for Food, 't' for Transportation)" class="w-full pl-9 pr-3.5 py-2 rounded-xl bg-slate-100 dark:bg-slate-800/90 border border-slate-200 dark:border-slate-700 text-xs focus:outline-none focus:ring-2 focus:ring-emerald-500">
+            </div>
+
+            <div id="expCatGrid" class="grid grid-cols-2 gap-2 max-h-48 overflow-y-auto p-1"></div>
+            <div id="expCatHint" class="text-[11px] font-semibold px-3 py-2 rounded-xl bg-slate-100 dark:bg-slate-800/80 text-slate-600 dark:text-slate-300"></div>
+          </div>
+
+          <!-- Payment Method Pills -->
+          <div class="space-y-2">
+            <span class="text-xs font-extrabold text-slate-700 dark:text-slate-300 inline-flex items-center gap-1.5">
+              <i data-lucide="wallet" class="w-3.5 h-3.5 text-emerald-500"></i> Payment Method
+            </span>
+            <div id="expMethodPills" class="flex flex-wrap gap-2"></div>
+          </div>
+
+          <!-- Date & Notes -->
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label class="block text-xs font-bold text-slate-500 mb-1">Date</label>
+              <input type="date" id="expDate" required value="${exp ? this.esc(exp.expense_date) : this.todayStr()}" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-sm">
+            </div>
+            <div>
+              <label class="block text-xs font-bold text-slate-500 mb-1">Notes (Optional)</label>
+              <input type="text" id="expDesc" value="${exp ? this.esc(exp.description || '') : ''}" placeholder="Optional note..." class="w-full px-3.5 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-sm">
+            </div>
+          </div>
+
+          <div class="flex justify-end gap-2 pt-2">
+            <button type="button" onclick="MM.closeModal()" class="px-4 py-2.5 rounded-xl text-xs font-bold bg-slate-200 dark:bg-slate-800">Cancel</button>
+            <button type="submit" class="px-6 py-2.5 rounded-xl text-xs font-extrabold bg-gradient-to-r from-emerald-500 to-teal-600 text-white shadow-md shadow-emerald-500/20">Save Expense</button>
+          </div>
+        </form>
+      </div>
     `);
+    this.renderExpenseCategoryGrid();
+    this.renderExpenseMethodPills();
     this.updateExpenseCategoryHint();
+    lucide.createIcons();
+  },
+
+  renderExpenseCategoryGrid() {
+    const grid = document.getElementById('expCatGrid');
+    if (!grid) return;
+    const q = (this._expCatFilter || '').trim().toLowerCase();
+    const cats = this.CATEGORIES.filter(c => {
+      if (!q) return true;
+      const code = (this.CATEGORY_CODES[c] || '').toLowerCase();
+      return c.toLowerCase().includes(q) || code === q;
+    });
+
+    grid.innerHTML = cats.map(c => {
+      const code = this.CATEGORY_CODES[c] || c.slice(0, 1).toUpperCase();
+      const selected = this._selectedExpCat === c;
+      const recommended = !selected && this._recommendedExpCat === c;
+      return `
+        <button type="button" onclick="MM.selectExpenseCategory('${c}')" class="flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl border text-left transition-all ${
+          selected
+            ? 'bg-emerald-500 border-emerald-500 text-white shadow-sm'
+            : recommended
+              ? 'bg-emerald-500/10 border-emerald-500 text-slate-900 dark:text-white'
+              : 'bg-white dark:bg-slate-800/80 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:border-emerald-400'
+        }">
+          <div class="flex items-center gap-2 min-w-0">
+            <span class="w-6 h-6 rounded-lg text-[10px] font-extrabold flex items-center justify-center shrink-0 ${
+              selected ? 'bg-white/20 text-white' : 'bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300'
+            }">${code}</span>
+            <span class="text-xs font-bold truncate">${c}</span>
+          </div>
+          ${selected ? '<span class="text-xs font-extrabold">✓</span>' : ''}
+        </button>
+      `;
+    }).join('');
+  },
+
+  selectExpenseCategory(cat, isAuto = false) {
+    this._selectedExpCat = cat;
+    if (!isAuto) this._expCatManual = true;
+    const inp = document.getElementById('expCat');
+    const lbl = document.getElementById('expSelectedCatLabel');
+    if (inp) inp.value = cat;
+    if (lbl) lbl.textContent = cat;
+    this.renderExpenseCategoryGrid();
+    this.updateExpenseCategoryHint();
+  },
+
+  applyRecommendedCategory() {
+    if (!this._recommendedExpCat) return;
+    this.selectExpenseCategory(this._recommendedExpCat, false);
+    const banner = document.getElementById('expRecBanner');
+    if (banner) banner.classList.add('hidden');
+  },
+
+  renderExpenseMethodPills() {
+    const wrap = document.getElementById('expMethodPills');
+    if (!wrap) return;
+    wrap.innerHTML = this.METHODS.map(m => {
+      const active = this._selectedExpMethod === m;
+      return `
+        <button type="button" onclick="MM.selectExpenseMethod('${m}')" class="px-4 py-2 rounded-xl text-xs font-bold border transition-all ${
+          active
+            ? 'bg-emerald-500 border-emerald-500 text-white shadow-sm'
+            : 'bg-white dark:bg-slate-800/80 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:border-emerald-400'
+        }">${m}</button>
+      `;
+    }).join('');
+  },
+
+  selectExpenseMethod(method) {
+    this._selectedExpMethod = method;
+    const inp = document.getElementById('expMethod');
+    if (inp) inp.value = method;
+    this.renderExpenseMethodPills();
   },
 
   onExpenseTitleInput() {
     const title = document.getElementById('expTitle')?.value || '';
-    const catEl = document.getElementById('expCat');
-    const badge = document.getElementById('expAutoCatBadge');
-    if (!catEl) return;
-    if (!this._expCatManual) {
-      const inferred = this.inferCategory(title);
-      catEl.value = inferred;
-      if (badge) badge.classList.toggle('hidden', !title.trim() || inferred === 'Other');
-    } else if (badge) {
-      badge.classList.add('hidden');
+    const banner = document.getElementById('expRecBanner');
+    const recLabel = document.getElementById('expRecLabel');
+    if (!title.trim()) {
+      this._recommendedExpCat = null;
+      if (banner) banner.classList.add('hidden');
+      this.renderExpenseCategoryGrid();
+      return;
     }
-    this.updateExpenseCategoryHint();
+
+    const inferred = this.inferCategory(title);
+    this._recommendedExpCat = inferred !== 'Other' ? inferred : null;
+
+    if (!this._expCatManual && this._recommendedExpCat) {
+      this.selectExpenseCategory(this._recommendedExpCat, true);
+    } else {
+      this.renderExpenseCategoryGrid();
+    }
+
+    if (banner && recLabel) {
+      if (this._recommendedExpCat) {
+        recLabel.textContent = this._recommendedExpCat;
+        banner.classList.remove('hidden');
+      } else {
+        banner.classList.add('hidden');
+      }
+    }
   },
 
   updateExpenseCategoryHint() {
