@@ -36,12 +36,111 @@ window.MM = {
   CATEGORIES: ['Food', 'Transportation', 'Shopping', 'Education', 'Entertainment', 'Bills', 'Health', 'Travel', 'Personal', 'Other'],
   METHODS: ['UPI', 'Cash', 'Debit Card', 'Credit Card', 'Bank Transfer', 'Other'],
 
+  IDLE_TIMEOUT_MS: 60 * 60 * 1000, // 1 hour
+  LAST_ACTIVITY_KEY: 'mm_last_activity',
+  QUICK_USER_KEY: 'mm_quick_user',
+  _idleTimer: null,
+  _lastWriteAt: 0,
+
+  getQuickUser() {
+    try {
+      return JSON.parse(localStorage.getItem(this.QUICK_USER_KEY) || 'null');
+    } catch {
+      return null;
+    }
+  },
+
+  saveQuickUser(user) {
+    if (!user) return;
+    localStorage.setItem(
+      this.QUICK_USER_KEY,
+      JSON.stringify({
+        id: user.id,
+        name: user.name,
+        email: user.email,
+        has_pin: Boolean(user.has_pin),
+        has_biometric: Boolean(user.has_biometric),
+      })
+    );
+  },
+
+  recordActivity() {
+    const now = Date.now();
+    if (now - this._lastWriteAt < 5000) return;
+    this._lastWriteAt = now;
+    localStorage.setItem(this.LAST_ACTIVITY_KEY, String(now));
+  },
+
+  isSessionIdleExpired() {
+    const raw = Number(localStorage.getItem(this.LAST_ACTIVITY_KEY) || 0);
+    if (!raw) return false;
+    return Date.now() - raw >= this.IDLE_TIMEOUT_MS;
+  },
+
+  startInactivityWatcher() {
+    if (this._idleEventsBound) return;
+    this._idleEventsBound = true;
+    const onAct = () => {
+      if (this.state.user) this.recordActivity();
+    };
+    ['pointerdown', 'keydown', 'scroll', 'touchstart'].forEach((evt) =>
+      window.addEventListener(evt, onAct, { passive: true })
+    );
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden && this.state.user && this.isSessionIdleExpired()) {
+        this.autoLockSession();
+      }
+    });
+    window.addEventListener('focus', () => {
+      if (this.state.user && this.isSessionIdleExpired()) {
+        this.autoLockSession();
+      }
+    });
+    this._idleTimer = setInterval(() => {
+      if (this.state.user && this.isSessionIdleExpired()) {
+        this.autoLockSession();
+      }
+    }, 15000);
+  },
+
+  async autoLockSession() {
+    const prevUser = this.state.user;
+    if (prevUser) this.saveQuickUser(prevUser);
+    try {
+      await MMDB.logout();
+    } catch {
+      // ignore
+    }
+    this.state.user = null;
+    this.state.expenses = [];
+    this.state.recurring = [];
+    this.state.goals = [];
+    const quick = this.getQuickUser();
+    if (quick && (quick.has_pin || quick.has_biometric)) {
+      this.showQuickUnlockScreen('Session locked after 1 hour of inactivity.');
+    } else {
+      this.showAuthScreen();
+      this.toast('Logged out after 1 hour of inactivity.', 'info');
+    }
+  },
+
   async init() {
     this.applyTheme();
+    this.startInactivityWatcher();
     try {
       const user = await MMDB.init();
       if (!user) {
-        this.showAuthScreen();
+        const quick = this.getQuickUser();
+        if (quick && (quick.has_pin || quick.has_biometric)) {
+          this.showQuickUnlockScreen('Unlock with your Fingerprint or App PIN.');
+        } else {
+          this.showAuthScreen();
+        }
+        return;
+      }
+      if (this.isSessionIdleExpired()) {
+        this.saveQuickUser(user);
+        await this.autoLockSession();
         return;
       }
       await this.enterApp(user);
@@ -53,7 +152,11 @@ window.MM = {
 
   async enterApp(user) {
     this.state.user = user;
+    this.saveQuickUser(user);
+    this._lastWriteAt = 0;
+    this.recordActivity();
     const authScreen = document.getElementById('authScreen');
+    const quickScreen = document.getElementById('quickUnlockScreen');
     const workspace = document.getElementById('appWorkspace');
     const mobileNav = document.getElementById('mobileNav');
     const addBtn = document.getElementById('addExpenseTopBtn');
@@ -63,6 +166,10 @@ window.MM = {
     if (authScreen) {
       authScreen.classList.add('hidden');
       authScreen.classList.remove('flex');
+    }
+    if (quickScreen) {
+      quickScreen.classList.add('hidden');
+      quickScreen.classList.remove('flex');
     }
     if (workspace) {
       workspace.classList.remove('hidden');
@@ -93,6 +200,7 @@ window.MM = {
   showAuthScreen() {
     this.state.user = null;
     const authScreen = document.getElementById('authScreen');
+    const quickScreen = document.getElementById('quickUnlockScreen');
     const workspace = document.getElementById('appWorkspace');
     const mobileNav = document.getElementById('mobileNav');
     const addBtn = document.getElementById('addExpenseTopBtn');
@@ -118,12 +226,136 @@ window.MM = {
     if (badge) {
       badge.classList.add('hidden');
     }
+    if (quickScreen) {
+      quickScreen.classList.add('hidden');
+      quickScreen.classList.remove('flex');
+    }
     if (authScreen) {
       authScreen.classList.remove('hidden');
       authScreen.classList.add('flex');
     }
     this.switchAuthMode('login');
     lucide.createIcons();
+  },
+
+  showQuickUnlockScreen(reason = 'Session locked after 1 hour of inactivity.') {
+    const quick = this.getQuickUser();
+    if (!quick || (!quick.has_pin && !quick.has_biometric)) {
+      this.showAuthScreen();
+      return;
+    }
+    this.state.user = null;
+    const authScreen = document.getElementById('authScreen');
+    const quickScreen = document.getElementById('quickUnlockScreen');
+    const workspace = document.getElementById('appWorkspace');
+    const mobileNav = document.getElementById('mobileNav');
+    const addBtn = document.getElementById('addExpenseTopBtn');
+    const logoutBtn = document.getElementById('logoutTopBtn');
+    const badge = document.getElementById('userBadge');
+
+    if (workspace) {
+      workspace.classList.add('hidden');
+      workspace.classList.remove('flex');
+    }
+    if (mobileNav) {
+      mobileNav.classList.add('hidden');
+      mobileNav.classList.remove('grid');
+    }
+    if (addBtn) {
+      addBtn.classList.add('hidden');
+      addBtn.classList.remove('inline-flex');
+    }
+    if (logoutBtn) {
+      logoutBtn.classList.add('hidden');
+      logoutBtn.classList.remove('inline-flex');
+    }
+    if (badge) badge.classList.add('hidden');
+    if (authScreen) {
+      authScreen.classList.add('hidden');
+      authScreen.classList.remove('flex');
+    }
+    if (quickScreen) {
+      quickScreen.classList.remove('hidden');
+      quickScreen.classList.add('flex');
+    }
+
+    const reasonEl = document.getElementById('quickUnlockReason');
+    const labelEl = document.getElementById('quickUnlockUserLabel');
+    const errEl = document.getElementById('quickUnlockError');
+    const bioBtn = document.getElementById('quickBioBtn');
+    const pinForm = document.getElementById('quickPinForm');
+    const pinInp = document.getElementById('quickPinInput');
+
+    if (reasonEl) reasonEl.textContent = reason;
+    if (labelEl) labelEl.textContent = `${quick.name || 'User'} (${quick.email})`;
+    if (errEl) {
+      errEl.textContent = '';
+      errEl.classList.add('hidden');
+    }
+    if (bioBtn) {
+      bioBtn.classList.toggle('hidden', !quick.has_biometric);
+      bioBtn.classList.toggle('inline-flex', Boolean(quick.has_biometric));
+    }
+    if (pinForm) {
+      pinForm.classList.toggle('hidden', !quick.has_pin);
+    }
+    if (pinInp) pinInp.value = '';
+    lucide.createIcons();
+  },
+
+  showQuickUnlockError(msg) {
+    const el = document.getElementById('quickUnlockError');
+    if (!el) return;
+    if (!msg) {
+      el.textContent = '';
+      el.classList.add('hidden');
+    } else {
+      el.textContent = msg;
+      el.classList.remove('hidden');
+    }
+  },
+
+  usePasswordInstead() {
+    const quick = this.getQuickUser();
+    this.showAuthScreen();
+    const emailInp = document.getElementById('loginEmail');
+    if (emailInp && quick?.email) emailInp.value = quick.email;
+  },
+
+  async handlePinUnlock(e) {
+    e.preventDefault();
+    this.showQuickUnlockError('');
+    const quick = this.getQuickUser();
+    if (!quick?.email) return this.usePasswordInstead();
+    const pin = document.getElementById('quickPinInput').value.trim();
+    const btn = document.getElementById('quickPinSubmitBtn');
+    if (btn) btn.disabled = true;
+    try {
+      const user = await MMDB.pinLogin(quick.email, pin);
+      await this.enterApp(user);
+      this.toast(`Unlocked! Welcome back, ${user.name}.`, 'success');
+    } catch (err) {
+      this.showQuickUnlockError(err.message || 'Incorrect App PIN.');
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  },
+
+  async handleBiometricUnlock() {
+    this.showQuickUnlockError('');
+    const quick = this.getQuickUser();
+    if (!quick?.email) return this.usePasswordInstead();
+    const btn = document.getElementById('quickBioBtn');
+    if (btn) btn.disabled = true;
+    try {
+      const user = await MMDB.biometricLogin(quick.email);
+      await this.enterApp(user);
+      this.toast(`Unlocked with biometrics! Welcome back, ${user.name}.`, 'success');
+    } catch (err) {
+      this.showQuickUnlockError(err.message || 'Biometric unlock failed.');
+    } finally {
+      if (btn) btn.disabled = false;
+    }
   },
 
   switchAuthMode(mode) {
@@ -200,6 +432,8 @@ window.MM = {
   },
 
   async logout() {
+    const prevUser = this.state.user;
+    if (prevUser) this.saveQuickUser(prevUser);
     try {
       await MMDB.logout();
     } catch {
@@ -208,7 +442,12 @@ window.MM = {
     this.state.expenses = [];
     this.state.recurring = [];
     this.state.goals = [];
-    this.showAuthScreen();
+    const quick = this.getQuickUser();
+    if (quick && (quick.has_pin || quick.has_biometric)) {
+      this.showQuickUnlockScreen('Signed out. Unlock with Fingerprint or App PIN.');
+    } else {
+      this.showAuthScreen();
+    }
     this.toast('Logged out.', 'info');
   },
 
@@ -684,6 +923,36 @@ window.MM = {
           </button>
         </div>
 
+        <!-- Quick Unlock & 1-Hour Auto-Logout -->
+        <div class="glass-card rounded-3xl p-5 sm:p-6 space-y-4">
+          <div>
+            <h3 class="text-base font-extrabold text-slate-900 dark:text-white">Quick Unlock &amp; Auto-Logout (1 Hour)</h3>
+            <p class="text-xs text-slate-500">Automatically locks after 1 hour of inactivity. Re-enter using Fingerprint or App PIN without typing your password.</p>
+          </div>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div class="p-3.5 rounded-2xl bg-slate-100/80 dark:bg-slate-800/60 flex items-center justify-between gap-2">
+              <div>
+                <div class="text-xs font-extrabold text-slate-900 dark:text-white">App PIN</div>
+                <div class="text-[11px] text-slate-500">${u.has_pin ? 'Enabled (4–6 digits)' : 'Not configured'}</div>
+              </div>
+              <div class="flex items-center gap-1.5">
+                <button onclick="MM.openSetPinModal()" class="px-3 py-1.5 rounded-xl text-xs font-bold bg-emerald-600 text-white">${u.has_pin ? 'Change' : 'Set PIN'}</button>
+                ${u.has_pin ? `<button onclick="MM.removeAppPin()" class="px-2.5 py-1.5 rounded-xl text-xs font-bold bg-rose-500/15 text-rose-500">Off</button>` : ''}
+              </div>
+            </div>
+            <div class="p-3.5 rounded-2xl bg-slate-100/80 dark:bg-slate-800/60 flex items-center justify-between gap-2">
+              <div>
+                <div class="text-xs font-extrabold text-slate-900 dark:text-white">Fingerprint / Biometrics</div>
+                <div class="text-[11px] text-slate-500">${u.has_biometric ? 'Registered on device' : 'Not configured'}</div>
+              </div>
+              <div class="flex items-center gap-1.5">
+                <button onclick="MM.enableBiometric()" class="px-3 py-1.5 rounded-xl text-xs font-bold bg-indigo-600 text-white">${u.has_biometric ? 'Add Device' : 'Enable'}</button>
+                ${u.has_biometric ? `<button onclick="MM.removeBiometric()" class="px-2.5 py-1.5 rounded-xl text-xs font-bold bg-rose-500/15 text-rose-500">Off</button>` : ''}
+              </div>
+            </div>
+          </div>
+        </div>
+
         <form onsubmit="MM.saveSettingsForm(event)" class="glass-card rounded-3xl p-5 sm:p-6 space-y-4">
           <h3 class="text-base font-extrabold text-slate-900 dark:text-white">App Preferences</h3>
           <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -732,6 +1001,82 @@ window.MM = {
         </div>
       </div>
     `;
+  },
+
+  openSetPinModal() {
+    this.openModal(`
+      <h3 class="text-lg font-extrabold text-slate-900 dark:text-white mb-1">Set App PIN</h3>
+      <p class="text-xs text-slate-500 mb-4">Use a 4 to 6 digit PIN to unlock quickly after 1-hour auto-logout.</p>
+      <form onsubmit="MM.submitSetPin(event)" class="space-y-3">
+        <div>
+          <label class="block text-xs font-bold text-slate-500 mb-1">New App PIN (4–6 digits)</label>
+          <input type="password" id="newPinInp" required inputmode="numeric" pattern="[0-9]{4,6}" maxlength="6" placeholder="••••" class="w-full px-4 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-center text-lg font-mono-num tracking-[0.5em]">
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-slate-500 mb-1">Confirm App PIN</label>
+          <input type="password" id="confirmPinInp" required inputmode="numeric" pattern="[0-9]{4,6}" maxlength="6" placeholder="••••" class="w-full px-4 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-center text-lg font-mono-num tracking-[0.5em]">
+        </div>
+        <div class="flex justify-end gap-2 pt-3">
+          <button type="button" onclick="MM.closeModal()" class="px-4 py-2 rounded-xl text-xs font-bold bg-slate-200 dark:bg-slate-800">Cancel</button>
+          <button type="submit" class="px-5 py-2 rounded-xl text-xs font-bold bg-emerald-600 text-white">Save PIN</button>
+        </div>
+      </form>
+    `);
+  },
+
+  async submitSetPin(e) {
+    e.preventDefault();
+    const pin = document.getElementById('newPinInp').value.trim();
+    const confirmPin = document.getElementById('confirmPinInp').value.trim();
+    if (pin !== confirmPin) {
+      this.toast('PINs do not match.', 'error');
+      return;
+    }
+    try {
+      await MMDB.setPin(pin);
+      this.state.user.has_pin = true;
+      this.saveQuickUser(this.state.user);
+      this.closeModal();
+      this.renderCurrentTab();
+      this.toast('App PIN saved!', 'success');
+    } catch (err) {
+      this.toast(err.message || 'Could not save PIN.', 'error');
+    }
+  },
+
+  async removeAppPin() {
+    if (!confirm('Disable App PIN quick unlock?')) return;
+    await MMDB.removePin();
+    this.state.user.has_pin = false;
+    this.saveQuickUser(this.state.user);
+    this.renderCurrentTab();
+    this.toast('App PIN disabled.', 'info');
+  },
+
+  async enableBiometric() {
+    const supported = await MMDB.isBiometricSupported();
+    if (!supported) {
+      this.toast('Fingerprint / biometric unlock is not supported on this device/browser.', 'error');
+      return;
+    }
+    try {
+      await MMDB.registerBiometric(this.state.user);
+      this.state.user.has_biometric = true;
+      this.saveQuickUser(this.state.user);
+      this.renderCurrentTab();
+      this.toast('Fingerprint / biometric unlock enabled!', 'success');
+    } catch (err) {
+      this.toast(err.message || 'Could not register biometrics.', 'error');
+    }
+  },
+
+  async removeBiometric() {
+    if (!confirm('Disable Fingerprint / biometric unlock?')) return;
+    await MMDB.removeBiometric();
+    this.state.user.has_biometric = false;
+    this.saveQuickUser(this.state.user);
+    this.renderCurrentTab();
+    this.toast('Biometric unlock disabled.', 'info');
   },
 
   async exportBackup() {

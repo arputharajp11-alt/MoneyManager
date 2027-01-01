@@ -129,6 +129,32 @@ async function createSession(db, userId, requestUrl) {
   return buildSessionCookie(token, requestUrl, SESSION_TTL_SECONDS);
 }
 
+function decodeBase64Url(str) {
+  const norm = str.replace(/-/g, '+').replace(/_/g, '/');
+  const pad = norm.length % 4 === 0 ? '' : '='.repeat(4 - (norm.length % 4));
+  const bin = atob(norm + pad);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return new TextDecoder().decode(bytes);
+}
+
+async function getUserQuickFlags(db, userId, appPinHash) {
+  let hasBiometric = false;
+  try {
+    const cred = await db
+      .prepare('SELECT id FROM webauthn_credentials WHERE user_id = ? LIMIT 1')
+      .bind(userId)
+      .first();
+    hasBiometric = Boolean(cred);
+  } catch {
+    hasBiometric = false;
+  }
+  return {
+    has_pin: Boolean(appPinHash),
+    has_biometric: hasBiometric,
+  };
+}
+
 async function getAuthenticatedUser(request, db) {
   const cookies = parseCookies(request.headers.get('Cookie'));
   const token = cookies[SESSION_COOKIE];
@@ -137,7 +163,7 @@ async function getAuthenticatedUser(request, db) {
   const tokenHash = await sha256Hex(token);
   const row = await db
     .prepare(
-      `SELECT u.id, u.name, u.email, s.expires_at
+      `SELECT u.id, u.name, u.email, u.app_pin_hash, s.expires_at
        FROM sessions s
        JOIN users u ON u.id = s.user_id
        WHERE s.token_hash = ?`
@@ -151,7 +177,8 @@ async function getAuthenticatedUser(request, db) {
     return null;
   }
 
-  return { id: row.id, name: row.name, email: row.email };
+  const flags = await getUserQuickFlags(db, row.id, row.app_pin_hash);
+  return { id: row.id, name: row.name, email: row.email, ...flags };
 }
 
 function formatSettingsRow(row) {
@@ -375,7 +402,7 @@ async function handleApi(request, env) {
     const cookie = await createSession(db, userId, request.url);
 
     return json(
-      { user: { id: userId, name, email } },
+      { user: { id: userId, name, email, has_pin: false, has_biometric: false } },
       201,
       { 'Set-Cookie': cookie }
     );
@@ -393,7 +420,7 @@ async function handleApi(request, env) {
     }
 
     const user = await db
-      .prepare('SELECT id, name, email, password_hash, password_salt FROM users WHERE email = ?')
+      .prepare('SELECT id, name, email, password_hash, password_salt, app_pin_hash FROM users WHERE email = ?')
       .bind(email)
       .first();
 
@@ -406,9 +433,127 @@ async function handleApi(request, env) {
       return json({ error: 'Invalid email or password.' }, 401);
     }
 
+    const flags = await getUserQuickFlags(db, user.id, user.app_pin_hash);
     const cookie = await createSession(db, user.id, request.url);
     return json(
-      { user: { id: user.id, name: user.name, email: user.email } },
+      { user: { id: user.id, name: user.name, email: user.email, ...flags } },
+      200,
+      { 'Set-Cookie': cookie }
+    );
+  }
+
+  if (path === '/api/auth/pin/login' && method === 'POST') {
+    const body = await readJsonBody(request);
+    if (!body) return json({ error: 'Invalid JSON body.' }, 400);
+
+    const email = String(body.email || '').trim().toLowerCase();
+    const pin = String(body.pin || '').trim();
+    if (!email || !/^\d{4,6}$/.test(pin)) {
+      return json({ error: 'Enter your 4 to 6 digit App PIN.' }, 400);
+    }
+
+    const user = await db
+      .prepare('SELECT id, name, email, app_pin_hash, app_pin_salt FROM users WHERE email = ?')
+      .bind(email)
+      .first();
+
+    if (!user || !user.app_pin_hash || !user.app_pin_salt) {
+      return json({ error: 'App PIN is not set for this account. Please log in with password.' }, 401);
+    }
+
+    const candidatePinHash = await hashPassword(pin, user.app_pin_salt);
+    if (!timingSafeEqual(candidatePinHash, user.app_pin_hash)) {
+      return json({ error: 'Incorrect App PIN.' }, 401);
+    }
+
+    const flags = await getUserQuickFlags(db, user.id, user.app_pin_hash);
+    const cookie = await createSession(db, user.id, request.url);
+    return json(
+      { user: { id: user.id, name: user.name, email: user.email, ...flags } },
+      200,
+      { 'Set-Cookie': cookie }
+    );
+  }
+
+  if (path === '/api/auth/webauthn/challenge' && method === 'POST') {
+    const body = await readJsonBody(request);
+    const email = String(body?.email || '').trim().toLowerCase();
+    if (!email) return json({ error: 'Email is required.' }, 400);
+
+    const user = await db.prepare('SELECT id FROM users WHERE email = ?').bind(email).first();
+    if (!user) return json({ error: 'Account not found.' }, 404);
+
+    const creds = (
+      await db.prepare('SELECT credential_id FROM webauthn_credentials WHERE user_id = ?').bind(user.id).all()
+    ).results || [];
+    if (!creds.length) {
+      return json({ error: 'Fingerprint / biometric unlock is not registered for this account.' }, 404);
+    }
+
+    const challenge = randomHex(32);
+    const expiresAt = new Date(Date.now() + 5 * 60 * 1000).toISOString();
+    await db
+      .prepare('INSERT INTO webauthn_challenges (id, user_id, challenge, expires_at) VALUES (?, ?, ?, ?)')
+      .bind(`chg_${randomHex(10)}`, user.id, challenge, expiresAt)
+      .run();
+
+    return json({
+      challenge,
+      credentialIds: creds.map((c) => c.credential_id),
+    });
+  }
+
+  if (path === '/api/auth/webauthn/verify' && method === 'POST') {
+    const body = await readJsonBody(request);
+    const email = String(body?.email || '').trim().toLowerCase();
+    const credentialId = String(body?.credentialId || '').trim();
+    const clientDataB64 = String(body?.clientDataJSON || '').trim();
+    if (!email || !credentialId || !clientDataB64) {
+      return json({ error: 'Invalid biometric assertion.' }, 400);
+    }
+
+    const user = await db
+      .prepare('SELECT id, name, email, app_pin_hash FROM users WHERE email = ?')
+      .bind(email)
+      .first();
+    if (!user) return json({ error: 'Account not found.' }, 404);
+
+    const cred = await db
+      .prepare('SELECT id FROM webauthn_credentials WHERE user_id = ? AND credential_id = ?')
+      .bind(user.id, credentialId)
+      .first();
+    if (!cred) return json({ error: 'Unrecognized biometric credential.' }, 401);
+
+    let clientData;
+    try {
+      clientData = JSON.parse(decodeBase64Url(clientDataB64));
+    } catch {
+      return json({ error: 'Invalid clientDataJSON.' }, 400);
+    }
+    if (clientData.type !== 'webauthn.get' || !clientData.challenge) {
+      return json({ error: 'Invalid WebAuthn assertion type.' }, 401);
+    }
+
+    let decodedChallenge = clientData.challenge;
+    try {
+      decodedChallenge = decodeBase64Url(clientData.challenge);
+    } catch {
+      // keep raw if already plain
+    }
+
+    const chgRow = await db
+      .prepare('SELECT id, expires_at FROM webauthn_challenges WHERE user_id = ? AND (challenge = ? OR challenge = ?)')
+      .bind(user.id, clientData.challenge, decodedChallenge)
+      .first();
+    if (!chgRow || new Date(chgRow.expires_at).getTime() <= Date.now()) {
+      return json({ error: 'Biometric challenge expired. Please try again.' }, 401);
+    }
+    await db.prepare('DELETE FROM webauthn_challenges WHERE id = ?').bind(chgRow.id).run();
+
+    const flags = await getUserQuickFlags(db, user.id, user.app_pin_hash);
+    const cookie = await createSession(db, user.id, request.url);
+    return json(
+      { user: { id: user.id, name: user.name, email: user.email, ...flags } },
       200,
       { 'Set-Cookie': cookie }
     );
@@ -435,6 +580,50 @@ async function handleApi(request, env) {
   const user = await getAuthenticatedUser(request, db);
   if (!user) {
     return json({ error: 'Authentication required. Please log in.' }, 401);
+  }
+
+  if (path === '/api/auth/pin/set' && method === 'POST') {
+    const body = await readJsonBody(request);
+    const pin = String(body?.pin || '').trim();
+    if (!/^\d{4,6}$/.test(pin)) {
+      return json({ error: 'App PIN must be 4 to 6 digits.' }, 400);
+    }
+    const pinSalt = randomHex(16);
+    const pinHash = await hashPassword(pin, pinSalt);
+    await db
+      .prepare('UPDATE users SET app_pin_hash = ?, app_pin_salt = ? WHERE id = ?')
+      .bind(pinHash, pinSalt, user.id)
+      .run();
+    return json({ ok: true, has_pin: true });
+  }
+
+  if (path === '/api/auth/pin/remove' && method === 'POST') {
+    await db
+      .prepare('UPDATE users SET app_pin_hash = NULL, app_pin_salt = NULL WHERE id = ?')
+      .bind(user.id)
+      .run();
+    return json({ ok: true, has_pin: false });
+  }
+
+  if (path === '/api/auth/webauthn/register' && method === 'POST') {
+    const body = await readJsonBody(request);
+    const credentialId = String(body?.credentialId || '').trim();
+    if (!credentialId) return json({ error: 'Missing credentialId.' }, 400);
+
+    await db
+      .prepare(
+        `INSERT INTO webauthn_credentials (id, user_id, credential_id, created_at)
+         VALUES (?, ?, ?, ?)
+         ON CONFLICT(credential_id) DO NOTHING`
+      )
+      .bind(`cred_${randomHex(10)}`, user.id, credentialId, new Date().toISOString())
+      .run();
+    return json({ ok: true, has_biometric: true });
+  }
+
+  if (path === '/api/auth/webauthn/remove' && method === 'POST') {
+    await db.prepare('DELETE FROM webauthn_credentials WHERE user_id = ?').bind(user.id).run();
+    return json({ ok: true, has_biometric: false });
   }
 
   if (path === '/api/data/export' && method === 'GET') {

@@ -122,6 +122,41 @@
     </div>
   </section>
 
+  <!-- Quick Unlock Screen (Fingerprint / App PIN after 1h auto-logout) -->
+  <section id="quickUnlockScreen" class="hidden flex-1 items-center justify-center p-4 sm:p-6 relative z-10">
+    <div class="w-full max-w-md glass-card rounded-3xl p-6 sm:p-8 shadow-2xl border border-slate-200/80 dark:border-slate-800/80 animate-view">
+      <div class="text-center mb-6">
+        <div class="inline-flex items-center justify-center w-14 h-14 rounded-2xl bg-emerald-500/15 text-emerald-500 mb-3">
+          <i data-lucide="fingerprint" class="w-7 h-7"></i>
+        </div>
+        <h2 class="text-2xl font-extrabold text-slate-900 dark:text-white tracking-tight">Unlock MoneyManager</h2>
+        <p id="quickUnlockReason" class="text-xs text-slate-500 dark:text-slate-400 mt-1">Session locked after 1 hour of inactivity.</p>
+        <div id="quickUnlockUserLabel" class="mt-2 inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-slate-100 dark:bg-slate-800 text-xs font-bold text-slate-700 dark:text-slate-200"></div>
+      </div>
+
+      <div id="quickUnlockError" class="hidden mb-4 px-3.5 py-2.5 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-600 dark:text-rose-400 text-xs font-bold"></div>
+
+      <div class="space-y-4">
+        <button id="quickBioBtn" type="button" onclick="MM.handleBiometricUnlock()" class="hidden w-full py-3.5 rounded-2xl text-sm font-extrabold bg-gradient-to-r from-emerald-500 to-teal-600 hover:from-emerald-400 hover:to-teal-500 text-white shadow-lg shadow-emerald-500/20 active:scale-[0.99] transition-all items-center justify-center gap-2">
+          <i data-lucide="fingerprint" class="w-5 h-5"></i>
+          <span>Unlock with Fingerprint / Biometrics</span>
+        </button>
+
+        <form id="quickPinForm" onsubmit="MM.handlePinUnlock(event)" class="hidden space-y-3">
+          <div>
+            <label class="block text-xs font-bold text-slate-500 mb-1">App PIN (4–6 digits)</label>
+            <input type="password" id="quickPinInput" required inputmode="numeric" pattern="[0-9]{4,6}" maxlength="6" autocomplete="one-time-code" placeholder="••••" class="w-full px-4 py-3 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-center text-lg font-mono-num tracking-[0.5em] focus:outline-none focus:ring-2 focus:ring-emerald-500">
+          </div>
+          <button type="submit" id="quickPinSubmitBtn" class="w-full py-3 rounded-xl text-sm font-extrabold bg-slate-900 dark:bg-slate-800 hover:bg-slate-800 dark:hover:bg-slate-700 text-white transition-all">Unlock with App PIN</button>
+        </form>
+
+        <div class="pt-2 border-t border-slate-200 dark:border-slate-800 text-center">
+          <button type="button" onclick="MM.usePasswordInstead()" class="text-xs font-bold text-emerald-600 dark:text-emerald-400 hover:underline">Log in with Password / Switch Account</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
   <!-- Main Workspace -->
   <div id="appWorkspace" class="hidden flex-1 max-w-7xl w-full mx-auto pb-24 lg:pb-8 relative z-10">
     <!-- Desktop Sidebar -->
