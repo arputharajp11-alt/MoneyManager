@@ -16,6 +16,8 @@ window.MM = {
       auto_logout_minutes: 60,
       category_budgets: {},
     },
+    dataLoaded: false,
+    summary: null,
     expenses: [],
     incomes: [],
     borrowRecords: [],
@@ -124,6 +126,8 @@ window.MM = {
       // ignore
     }
     this.state.user = null;
+    this.state.dataLoaded = false;
+    this.state.summary = null;
     this.state.expenses = [];
     this.state.incomes = [];
     this.state.borrowRecords = [];
@@ -206,7 +210,7 @@ window.MM = {
       badge.classList.remove('hidden');
     }
 
-    await this.refreshState();
+    await this.loadMainSummary();
     this.applyTheme();
     this.switchTab('dashboard');
   },
@@ -453,6 +457,8 @@ window.MM = {
     } catch {
       // ignore network errors on logout
     }
+    this.state.dataLoaded = false;
+    this.state.summary = null;
     this.state.expenses = [];
     this.state.incomes = [];
     this.state.borrowRecords = [];
@@ -467,7 +473,42 @@ window.MM = {
     this.toast('Logged out.', 'info');
   },
 
+  async loadMainSummary() {
+    const res = await MMDB.getSummary();
+    if (res?.settings) this.state.settings = res.settings;
+    if (res?.summary) this.state.summary = res.summary;
+  },
+
+  async loadAllData() {
+    const btn = document.getElementById('loadDbBtn');
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = 'Loading database...';
+    }
+    try {
+      await this.loadMainSummary();
+      this.state.expenses = (await MMDB.getAll('expenses')).sort((a, b) => (b.expense_date || '').localeCompare(a.expense_date || ''));
+      this.state.incomes = (await MMDB.getAll('incomes')).sort((a, b) => (b.income_date || '').localeCompare(a.income_date || ''));
+      this.state.borrowRecords = (await MMDB.getAll('borrow_records')).sort((a, b) => (b.created_at || 0) - (a.created_at || 0));
+      this.state.recurring = await MMDB.getAll('recurring_expenses');
+      this.state.goals = await MMDB.getAll('savings_goals');
+      this.state.dataLoaded = true;
+      this.renderCurrentTab();
+      this.toast('Database loaded!', 'success');
+    } catch (err) {
+      this.toast(err.message || 'Failed to load database.', 'error');
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = 'Load Database';
+      }
+    }
+  },
+
   async refreshState() {
+    if (!this.state.dataLoaded) {
+      await this.loadMainSummary();
+      return;
+    }
     const s = await MMDB.get('settings', 1);
     if (s) this.state.settings = s;
     this.state.expenses = (await MMDB.getAll('expenses')).sort((a, b) => (b.expense_date || '').localeCompare(a.expense_date || ''));
@@ -475,6 +516,7 @@ window.MM = {
     this.state.borrowRecords = (await MMDB.getAll('borrow_records')).sort((a, b) => (b.created_at || 0) - (a.created_at || 0));
     this.state.recurring = await MMDB.getAll('recurring_expenses');
     this.state.goals = await MMDB.getAll('savings_goals');
+    await this.loadMainSummary();
   },
 
   applyTheme() {
@@ -533,9 +575,41 @@ window.MM = {
     this.renderCurrentTab();
   },
 
+  _renderLoadDbCard(tabName) {
+    const c = this.state.summary?.counts || {};
+    const labels = {
+      income: `Income Tracker (${c.incomes || 0} records)`,
+      expenses: `Expense Ledger (${c.expenses || 0} records)`,
+      borrow: `3rd-Party Borrow & Lend (${c.borrow_records || 0} records)`,
+      budget: `Budget & Goals (${c.savings_goals || 0} goals)`,
+      recurring: `Recurring Bills (${c.recurring_expenses || 0} bills)`,
+      reports: 'Detailed Reports & Analytics',
+    };
+    return `
+      <div class="glass-card rounded-3xl p-8 sm:p-10 text-center max-w-lg mx-auto my-8 space-y-4 animate-view">
+        <div class="inline-flex items-center justify-center w-14 h-14 rounded-2xl bg-emerald-500/15 text-emerald-500">
+          <i data-lucide="database" class="w-7 h-7"></i>
+        </div>
+        <div>
+          <h3 class="text-xl font-extrabold text-slate-900 dark:text-white">${labels[tabName] || 'Database'}</h3>
+          <p class="text-xs text-slate-500 mt-1">Only main summary data is loaded on login. Click below to load your database records from Cloudflare D1.</p>
+        </div>
+        <button id="loadDbBtn" onclick="MM.loadAllData()" class="inline-flex items-center justify-center gap-2 px-6 py-3 rounded-2xl text-sm font-extrabold bg-gradient-to-r from-emerald-500 to-teal-600 hover:from-emerald-400 hover:to-teal-500 text-white shadow-lg shadow-emerald-500/20 active:scale-95 transition-all">
+          <i data-lucide="download-cloud" class="w-4 h-4"></i>
+          <span>Load Database</span>
+        </button>
+      </div>
+    `;
+  },
+
   renderCurrentTab() {
     const main = document.getElementById('mainView');
     if (!main) return;
+    if (!this.state.dataLoaded && ['income', 'expenses', 'borrow', 'budget', 'recurring', 'reports'].includes(this.activeTab)) {
+      main.innerHTML = this._renderLoadDbCard(this.activeTab);
+      lucide.createIcons();
+      return;
+    }
     if (this.activeTab === 'dashboard') this.renderDashboard(main);
     else if (this.activeTab === 'income') this.renderIncome(main);
     else if (this.activeTab === 'expenses') this.renderExpenses(main);
@@ -549,49 +623,54 @@ window.MM = {
 
   // ================= MAIN DASHBOARD =================
   renderDashboard(main) {
+    const loaded = this.state.dataLoaded;
+    const sum = this.state.summary || {};
     const exps = this.state.expenses;
     const incs = this.state.incomes;
     const borrows = this.state.borrowRecords;
     const today = this.todayStr();
     const ym = today.slice(0, 7);
-    const now = new Date();
-    const weekStart = new Date(now);
-    weekStart.setDate(now.getDate() - ((now.getDay() + 6) % 7));
-    const weekStr = weekStart.toISOString().slice(0, 10);
 
-    const todayTotal = exps.filter(e => e.expense_date === today).reduce((a, b) => a + Number(b.amount), 0);
-    const monthTotal = exps.filter(e => (e.expense_date || '').startsWith(ym)).reduce((a, b) => a + Number(b.amount), 0);
-    const monthIncome = incs.filter(i => (i.income_date || '').startsWith(ym)).reduce((a, b) => a + Number(b.amount), 0);
+    const todayTotal = loaded
+      ? exps.filter(e => e.expense_date === today).reduce((a, b) => a + Number(b.amount), 0)
+      : Number(sum.today_expense || 0);
+    const monthTotal = loaded
+      ? exps.filter(e => (e.expense_date || '').startsWith(ym)).reduce((a, b) => a + Number(b.amount), 0)
+      : Number(sum.month_expense || 0);
+    const monthIncome = loaded
+      ? incs.filter(i => (i.income_date || '').startsWith(ym)).reduce((a, b) => a + Number(b.amount), 0)
+      : Number(sum.month_income || 0);
     const netCashflow = monthIncome - monthTotal;
 
-    const totalBorrowedPending = borrows
-      .filter(b => b.direction === 'borrowed' && b.status !== 'settled')
-      .reduce((a, b) => a + Math.max(0, Number(b.amount) - Number(b.paid_amount || 0)), 0);
-    const totalLentPending = borrows
-      .filter(b => b.direction === 'lent' && b.status !== 'settled')
-      .reduce((a, b) => a + Math.max(0, Number(b.amount) - Number(b.paid_amount || 0)), 0);
+    const totalBorrowedPending = loaded
+      ? borrows.filter(b => b.direction === 'borrowed' && b.status !== 'settled').reduce((a, b) => a + Math.max(0, Number(b.amount) - Number(b.paid_amount || 0)), 0)
+      : Number(sum.borrowed_pending || 0);
+    const totalLentPending = loaded
+      ? borrows.filter(b => b.direction === 'lent' && b.status !== 'settled').reduce((a, b) => a + Math.max(0, Number(b.amount) - Number(b.paid_amount || 0)), 0)
+      : Number(sum.lent_pending || 0);
 
     const budget = Number(this.state.settings.overall_monthly_budget) || 50000;
     const remaining = budget - monthTotal;
     const pct = budget > 0 ? (monthTotal / budget) * 100 : 0;
     const gaugeColor = pct >= 100 ? '#EF4444' : pct >= 80 ? '#F59E0B' : '#10B981';
 
-    const dueRec = this.state.recurring.filter(r => Number(r.active) === 1 && r.next_due_date <= today);
+    const dueRec = loaded ? this.state.recurring.filter(r => Number(r.active) === 1 && r.next_due_date <= today) : [];
     const recent = exps.slice(0, 5);
     const recentIncomes = incs.slice(0, 4);
     const activeBorrows = borrows.filter(b => b.status !== 'settled').slice(0, 4);
+    const counts = sum.counts || {};
 
     main.innerHTML = `
       <div class="space-y-6 animate-view">
         <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div>
             <h2 class="text-2xl sm:text-3xl font-extrabold text-slate-900 dark:text-white tracking-tight">Main Dashboard</h2>
-            <p class="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-0.5">Unified overview of your income, expenses, budgets, and 3rd-party borrow/lend.</p>
+            <p class="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-0.5">Main financial overview. ${loaded ? 'Full database loaded.' : 'Click "Load Database" to view all records & charts.'}</p>
           </div>
           <div class="flex flex-wrap items-center gap-2">
-            ${exps.length === 0 ? `
-              <button onclick="MM.loadSampleData()" class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold bg-amber-500/15 text-amber-600 dark:text-amber-300 border border-amber-500/30">
-                <i data-lucide="sparkles" class="w-4 h-4"></i><span>Sample Data</span>
+            ${!loaded ? `
+              <button id="loadDbBtn" onclick="MM.loadAllData()" class="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-extrabold bg-gradient-to-r from-emerald-500 to-teal-600 text-white shadow-md shadow-emerald-500/20">
+                <i data-lucide="database" class="w-4 h-4"></i><span>Load Database</span>
               </button>
             ` : ''}
             <button onclick="MM.openIncomeModal()" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-500 text-white shadow-sm">
@@ -654,6 +733,23 @@ window.MM = {
           </div>
         </div>
 
+        ${!loaded ? `
+          <div class="glass-card rounded-3xl p-6 sm:p-8 text-center space-y-4">
+            <div class="inline-flex items-center justify-center w-12 h-12 rounded-2xl bg-emerald-500/15 text-emerald-500">
+              <i data-lucide="database" class="w-6 h-6"></i>
+            </div>
+            <div>
+              <h3 class="text-lg font-extrabold text-slate-900 dark:text-white">Database Records Ready</h3>
+              <p class="text-xs text-slate-500 mt-1">
+                ${counts.expenses || 0} expenses &bull; ${counts.incomes || 0} income entries &bull; ${counts.borrow_records || 0} borrow/lend records &bull; ${counts.savings_goals || 0} goals
+              </p>
+            </div>
+            <button onclick="MM.loadAllData()" class="inline-flex items-center justify-center gap-2 px-6 py-3 rounded-2xl text-sm font-extrabold bg-gradient-to-r from-emerald-500 to-teal-600 hover:from-emerald-400 hover:to-teal-500 text-white shadow-lg shadow-emerald-500/20">
+              <i data-lucide="download-cloud" class="w-4 h-4"></i>
+              <span>Load Full Database &amp; Charts</span>
+            </button>
+          </div>
+        ` : `
         <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
           <div class="lg:col-span-2 glass-card rounded-3xl p-5 sm:p-6">
             <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
@@ -749,9 +845,12 @@ window.MM = {
             </div>
           </div>
         </div>
+        `}
       </div>
     `;
-    MMCharts.renderDashboardChart('dashMainChart', this.chartTab, exps, (v) => this.fmtCurrency(v));
+    if (loaded) {
+      MMCharts.renderDashboardChart('dashMainChart', this.chartTab, exps, (v) => this.fmtCurrency(v));
+    }
   },
 
   // ================= INCOME TRACKER =================

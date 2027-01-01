@@ -218,6 +218,10 @@ window.MMDB = {
     return await this._request('/api/data/export', { method: 'GET' });
   },
 
+  async getSummary() {
+    return await this._request('/api/data/summary', { method: 'GET' });
+  },
+
   async importAll(dump) {
     if (!dump || !dump.stores) throw new Error('Invalid backup file.');
     await this._request('/api/data/import', {

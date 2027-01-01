@@ -663,6 +663,71 @@ async function handleApi(request, env) {
     return json({ error: 'Authentication required. Please log in.' }, 401);
   }
 
+  if (path === '/api/data/summary' && method === 'GET') {
+    const settings = await ensureUserSettings(db, user.id);
+    const today = new Date().toISOString().slice(0, 10);
+    const ym = today.slice(0, 7);
+
+    const expStats = await db
+      .prepare(
+        `SELECT
+           COALESCE(SUM(CASE WHEN expense_date = ? THEN amount ELSE 0 END), 0) AS today_expense,
+           COALESCE(SUM(CASE WHEN expense_date LIKE ? THEN amount ELSE 0 END), 0) AS month_expense,
+           COUNT(*) AS total_count
+         FROM expenses WHERE user_id = ?`
+      )
+      .bind(today, `${ym}%`, user.id)
+      .first();
+
+    const incStats = await db
+      .prepare(
+        `SELECT
+           COALESCE(SUM(CASE WHEN income_date LIKE ? THEN amount ELSE 0 END), 0) AS month_income,
+           COUNT(*) AS total_count
+         FROM incomes WHERE user_id = ?`
+      )
+      .bind(`${ym}%`, user.id)
+      .first();
+
+    const brwStats = await db
+      .prepare(
+        `SELECT
+           COALESCE(SUM(CASE WHEN direction = 'borrowed' AND status != 'settled' THEN MAX(0, amount - paid_amount) ELSE 0 END), 0) AS borrowed_pending,
+           COALESCE(SUM(CASE WHEN direction = 'lent' AND status != 'settled' THEN MAX(0, amount - paid_amount) ELSE 0 END), 0) AS lent_pending,
+           COUNT(*) AS total_count
+         FROM borrow_records WHERE user_id = ?`
+      )
+      .bind(user.id)
+      .first();
+
+    const recCount = await db
+      .prepare('SELECT COUNT(*) AS cnt FROM recurring_expenses WHERE user_id = ?')
+      .bind(user.id)
+      .first();
+    const goalCount = await db
+      .prepare('SELECT COUNT(*) AS cnt FROM savings_goals WHERE user_id = ?')
+      .bind(user.id)
+      .first();
+
+    return json({
+      settings,
+      summary: {
+        today_expense: Number(expStats?.today_expense) || 0,
+        month_expense: Number(expStats?.month_expense) || 0,
+        month_income: Number(incStats?.month_income) || 0,
+        borrowed_pending: Number(brwStats?.borrowed_pending) || 0,
+        lent_pending: Number(brwStats?.lent_pending) || 0,
+        counts: {
+          expenses: Number(expStats?.total_count) || 0,
+          incomes: Number(incStats?.total_count) || 0,
+          borrow_records: Number(brwStats?.total_count) || 0,
+          recurring_expenses: Number(recCount?.cnt) || 0,
+          savings_goals: Number(goalCount?.cnt) || 0,
+        },
+      },
+    });
+  }
+
   if (path === '/api/auth/pin/set' && method === 'POST') {
     const body = await readJsonBody(request);
     const pin = String(body?.pin || '').trim();
