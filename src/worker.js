@@ -1,6 +1,6 @@
 /**
- * MoneyManager Cloudflare Pages Functions API (D1 + Auth)
- * Handles user registration, login, logout, session management, and D1 CRUD.
+ * MoneyManager Cloudflare Worker (Static Assets + D1 API + Auth)
+ * Handles /api/* routes with Cloudflare D1 and serves static assets via env.ASSETS.
  */
 
 const DEFAULT_CATEGORY_BUDGETS = {
@@ -154,6 +154,25 @@ async function getAuthenticatedUser(request, db) {
   return { id: row.id, name: row.name, email: row.email };
 }
 
+function formatSettingsRow(row) {
+  let categoryBudgets = { ...DEFAULT_CATEGORY_BUDGETS };
+  try {
+    const parsed = JSON.parse(row.category_budgets || '{}');
+    if (parsed && typeof parsed === 'object') categoryBudgets = parsed;
+  } catch {
+    // keep defaults
+  }
+  return {
+    id: 1,
+    user_id: row.user_id,
+    currency: row.currency || 'INR',
+    theme: row.theme || 'light',
+    overall_monthly_budget: Number(row.overall_monthly_budget) || 50000,
+    category_budgets: categoryBudgets,
+    updated_at: row.updated_at,
+  };
+}
+
 async function ensureUserSettings(db, userId) {
   const existing = await db
     .prepare('SELECT * FROM settings WHERE user_id = ?')
@@ -178,25 +197,6 @@ async function ensureUserSettings(db, userId) {
     overall_monthly_budget: 50000,
     category_budgets: { ...DEFAULT_CATEGORY_BUDGETS },
     updated_at: now,
-  };
-}
-
-function formatSettingsRow(row) {
-  let categoryBudgets = { ...DEFAULT_CATEGORY_BUDGETS };
-  try {
-    const parsed = JSON.parse(row.category_budgets || '{}');
-    if (parsed && typeof parsed === 'object') categoryBudgets = parsed;
-  } catch {
-    // keep defaults
-  }
-  return {
-    id: 1,
-    user_id: row.user_id,
-    currency: row.currency || 'INR',
-    theme: row.theme || 'light',
-    overall_monthly_budget: Number(row.overall_monthly_budget) || 50000,
-    category_budgets: categoryBudgets,
-    updated_at: row.updated_at,
   };
 }
 
@@ -325,8 +325,7 @@ async function upsertStoreItem(db, userId, store, item) {
   throw new Error('Unknown store');
 }
 
-export async function onRequest(context) {
-  const { request, env } = context;
+async function handleApi(request, env) {
   const db = env.DB;
   if (!db) {
     return json({ error: 'Cloudflare D1 binding "DB" is not configured.' }, 500);
@@ -495,7 +494,6 @@ export async function onRequest(context) {
     return json({ ok: true });
   }
 
-  // Generic store routes: /api/store/:store and /api/store/:store/:id
   const storeMatch = path.match(/^\/api\/store\/(settings|expenses|recurring_expenses|savings_goals)(?:\/([^/]+))?$/);
   if (storeMatch) {
     const store = storeMatch[1];
@@ -547,3 +545,13 @@ export async function onRequest(context) {
 
   return json({ error: 'Not found' }, 404);
 }
+
+export default {
+  async fetch(request, env) {
+    const url = new URL(request.url);
+    if (url.pathname.startsWith('/api/')) {
+      return handleApi(request, env);
+    }
+    return env.ASSETS.fetch(request);
+  },
+};
