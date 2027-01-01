@@ -1185,7 +1185,11 @@ window.MM = {
             <h2 class="text-2xl font-extrabold text-slate-900 dark:text-white">Expense Ledger</h2>
             <p class="text-xs text-slate-500">${list.length} transaction(s) &bull; Total: <strong class="font-mono-num">${this.fmtCurrency(total)}</strong></p>
           </div>
-          <div class="flex gap-2">
+          <div class="flex flex-wrap gap-2">
+            <label class="px-3.5 py-2 rounded-xl text-xs font-bold bg-indigo-600 text-white cursor-pointer inline-flex items-center gap-1.5">
+              <i data-lucide="upload" class="w-3.5 h-3.5"></i><span>Import CSV</span>
+              <input type="file" accept=".csv,text/csv" class="hidden" onchange="MM.importCSV(event)">
+            </label>
             <button onclick="MM.exportCSV()" class="px-3.5 py-2 rounded-xl text-xs font-bold bg-slate-200 dark:bg-slate-800">Export CSV</button>
             <button onclick="MM.openExpenseModal()" class="px-4 py-2 rounded-xl text-xs font-bold bg-emerald-600 text-white">+ Add Expense</button>
           </div>
@@ -1494,7 +1498,11 @@ window.MM = {
             <button onclick="MM.exportCSV()" class="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold bg-slate-200 dark:bg-slate-800 text-slate-800 dark:text-slate-100">
               <i data-lucide="file-spreadsheet" class="w-4 h-4"></i><span>Export Expenses (.csv)</span>
             </button>
-            <button onclick="MM.clearDeviceData()" class="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold bg-rose-500/15 text-rose-500">
+            <label class="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold bg-indigo-600 text-white cursor-pointer">
+              <i data-lucide="upload" class="w-4 h-4"></i><span>Import Expenses (.csv)</span>
+              <input type="file" accept=".csv,text/csv" class="hidden" onchange="MM.importCSV(event)">
+            </label>
+            <button onclick="MM.clearDeviceData()" class="sm:col-span-2 inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold bg-rose-500/15 text-rose-500">
               <i data-lucide="trash-2" class="w-4 h-4"></i><span>Clear Account Data</span>
             </button>
           </div>
@@ -1927,6 +1935,77 @@ window.MM = {
     this.toast('Settings saved!', 'success');
   },
 
+  openQuickAddModal() {
+    this.openModal(`
+      <div class="space-y-4">
+        <div class="flex items-center justify-between">
+          <div>
+            <h3 class="text-lg font-extrabold text-slate-900 dark:text-white">Quick Add</h3>
+            <p class="text-xs text-slate-500">Choose what you want to record</p>
+          </div>
+          <button onclick="MM.closeModal()" class="p-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-500"><i data-lucide="x" class="w-4 h-4"></i></button>
+        </div>
+        <div class="grid grid-cols-1 gap-2.5">
+          <button onclick="MM.openExpenseModal()" class="w-full p-4 rounded-2xl bg-rose-500/10 border border-rose-500/25 hover:bg-rose-500/15 flex items-center gap-3.5 text-left transition-all">
+            <div class="w-11 h-11 rounded-2xl bg-rose-500 text-white flex items-center justify-center shrink-0"><i data-lucide="receipt" class="w-5 h-5"></i></div>
+            <div>
+              <div class="font-extrabold text-sm text-slate-900 dark:text-white">Add Expense</div>
+              <div class="text-xs text-slate-500">Log a purchase, bill, or daily spend</div>
+            </div>
+          </button>
+          <button onclick="MM.openIncomeModal()" class="w-full p-4 rounded-2xl bg-emerald-500/10 border border-emerald-500/25 hover:bg-emerald-500/15 flex items-center gap-3.5 text-left transition-all">
+            <div class="w-11 h-11 rounded-2xl bg-emerald-600 text-white flex items-center justify-center shrink-0"><i data-lucide="trending-up" class="w-5 h-5"></i></div>
+            <div>
+              <div class="font-extrabold text-sm text-slate-900 dark:text-white">Add Income</div>
+              <div class="text-xs text-slate-500">Record salary, freelance, or other earnings</div>
+            </div>
+          </button>
+          <button onclick="MM.openBorrowModal()" class="w-full p-4 rounded-2xl bg-indigo-500/10 border border-indigo-500/25 hover:bg-indigo-500/15 flex items-center gap-3.5 text-left transition-all">
+            <div class="w-11 h-11 rounded-2xl bg-indigo-600 text-white flex items-center justify-center shrink-0"><i data-lucide="handshake" class="w-5 h-5"></i></div>
+            <div>
+              <div class="font-extrabold text-sm text-slate-900 dark:text-white">Add Borrow / Lend</div>
+              <div class="text-xs text-slate-500">Track money borrowed from or lent to 3rd parties</div>
+            </div>
+          </button>
+        </div>
+      </div>
+    `);
+    lucide.createIcons();
+  },
+
+  openMoreMenu() {
+    this.openModal(`
+      <div class="space-y-4">
+        <div class="flex items-center justify-between">
+          <div>
+            <h3 class="text-lg font-extrabold text-slate-900 dark:text-white">More Tools</h3>
+            <p class="text-xs text-slate-500">Budgets, recurring bills, reports &amp; settings</p>
+          </div>
+          <button onclick="MM.closeModal()" class="p-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-500"><i data-lucide="x" class="w-4 h-4"></i></button>
+        </div>
+        <div class="grid grid-cols-2 gap-3">
+          <button onclick="MM.closeModal(); MM.switchTab('budget')" class="p-4 rounded-2xl bg-slate-100 dark:bg-slate-800/80 hover:bg-emerald-500/10 flex flex-col items-start gap-2 text-left">
+            <i data-lucide="piggy-bank" class="w-6 h-6 text-emerald-500"></i>
+            <div class="font-extrabold text-sm text-slate-900 dark:text-white">Budget &amp; Goals</div>
+          </button>
+          <button onclick="MM.closeModal(); MM.switchTab('recurring')" class="p-4 rounded-2xl bg-slate-100 dark:bg-slate-800/80 hover:bg-indigo-500/10 flex flex-col items-start gap-2 text-left">
+            <i data-lucide="repeat" class="w-6 h-6 text-indigo-500"></i>
+            <div class="font-extrabold text-sm text-slate-900 dark:text-white">Recurring Bills</div>
+          </button>
+          <button onclick="MM.closeModal(); MM.switchTab('reports')" class="p-4 rounded-2xl bg-slate-100 dark:bg-slate-800/80 hover:bg-amber-500/10 flex flex-col items-start gap-2 text-left">
+            <i data-lucide="bar-chart-3" class="w-6 h-6 text-amber-500"></i>
+            <div class="font-extrabold text-sm text-slate-900 dark:text-white">Reports</div>
+          </button>
+          <button onclick="MM.closeModal(); MM.switchTab('settings')" class="p-4 rounded-2xl bg-slate-100 dark:bg-slate-800/80 hover:bg-teal-500/10 flex flex-col items-start gap-2 text-left">
+            <i data-lucide="settings" class="w-6 h-6 text-teal-500"></i>
+            <div class="font-extrabold text-sm text-slate-900 dark:text-white">Settings</div>
+          </button>
+        </div>
+      </div>
+    `);
+    lucide.createIcons();
+  },
+
   exportCSV() {
     const rows = [['Date', 'Title', 'Category', 'Method', 'Amount', 'Description']];
     this.state.expenses.forEach(e => rows.push([e.expense_date, e.title, e.category, e.payment_method, e.amount, e.description || '']));
@@ -1935,6 +2014,112 @@ window.MM = {
     a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' }));
     a.download = `moneymanager-expenses-${this.todayStr()}.csv`;
     a.click();
+  },
+
+  _parseCSV(text) {
+    const rows = [];
+    let row = [];
+    let field = '';
+    let inQuotes = false;
+    const src = String(text || '').replace(/^\uFEFF/, '');
+    for (let i = 0; i < src.length; i++) {
+      const ch = src[i];
+      if (inQuotes) {
+        if (ch === '"' && src[i + 1] === '"') {
+          field += '"';
+          i++;
+        } else if (ch === '"') {
+          inQuotes = false;
+        } else {
+          field += ch;
+        }
+      } else if (ch === '"') {
+        inQuotes = true;
+      } else if (ch === ',') {
+        row.push(field.trim());
+        field = '';
+      } else if (ch === '\r' || ch === '\n') {
+        if (ch === '\r' && src[i + 1] === '\n') i++;
+        row.push(field.trim());
+        if (row.some(v => v !== '')) rows.push(row);
+        row = [];
+        field = '';
+      } else {
+        field += ch;
+      }
+    }
+    if (field !== '' || row.length > 0) {
+      row.push(field.trim());
+      if (row.some(v => v !== '')) rows.push(row);
+    }
+    return rows;
+  },
+
+  async importCSV(e) {
+    const file = e.target.files[0];
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const rows = this._parseCSV(text);
+      if (rows.length < 2) throw new Error('CSV file must have a header row and at least one data row.');
+
+      const headers = rows[0].map(h => h.toLowerCase().replace(/[^a-z0-9]/g, ''));
+      const findCol = (...names) => headers.findIndex(h => names.includes(h));
+
+      const iDate = findCol('date', 'expensedate', 'transactiondate');
+      const iTitle = findCol('title', 'name', 'item', 'merchant', 'description', 'particulars');
+      const iCat = findCol('category', 'cat', 'type');
+      const iMethod = findCol('method', 'paymentmethod', 'mode', 'payment');
+      const iAmt = findCol('amount', 'amt', 'value', 'price', 'total', 'debit');
+      const iDesc = findCol('description', 'notes', 'note', 'memo');
+
+      if (iAmt === -1) throw new Error('CSV must include an "Amount" column.');
+
+      let imported = 0;
+      const now = Date.now();
+      for (let r = 1; r < rows.length; r++) {
+        const cols = rows[r];
+        const rawAmt = String(cols[iAmt] ?? '').replace(/[^0-9.-]/g, '');
+        const amount = Math.abs(Number(rawAmt));
+        if (!amount || Number.isNaN(amount)) continue;
+
+        const rawDate = iDate >= 0 ? cols[iDate] : '';
+        const parsedDate = /^\d{4}-\d{2}-\d{2}$/.test(rawDate)
+          ? rawDate
+          : rawDate && !Number.isNaN(Date.parse(rawDate))
+            ? new Date(rawDate).toISOString().slice(0, 10)
+            : this.todayStr();
+
+        const title = (iTitle >= 0 && cols[iTitle]) ? cols[iTitle] : 'Imported Expense';
+        const cat = (iCat >= 0 && this.CATEGORIES.includes(cols[iCat])) ? cols[iCat] : 'Other';
+        const method = (iMethod >= 0 && this.METHODS.includes(cols[iMethod]))
+          ? cols[iMethod]
+          : (this.state.settings.default_payment_method || 'UPI');
+        const description = (iDesc >= 0 && iDesc !== iTitle && cols[iDesc]) ? cols[iDesc] : 'Imported via CSV';
+
+        await MMDB.put('expenses', {
+          id: MMDB.uid('exp'),
+          title,
+          amount,
+          expense_date: parsedDate,
+          category: cat,
+          payment_method: method,
+          description,
+          created_at: now + r,
+          updated_at: now + r,
+        });
+        imported++;
+      }
+
+      if (imported === 0) throw new Error('No valid expense rows found in CSV.');
+      await this.refreshState();
+      this.renderCurrentTab();
+      this.toast(`Imported ${imported} expense(s) from CSV!`, 'success');
+    } catch (err) {
+      this.toast('CSV import failed: ' + err.message, 'error');
+    } finally {
+      e.target.value = '';
+    }
   },
 
   toast(msg, type = 'info') {
