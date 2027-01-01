@@ -11,15 +11,23 @@ window.MM = {
       currency: 'INR',
       theme: 'light',
       overall_monthly_budget: 50000,
+      monthly_income_goal: 80000,
+      default_payment_method: 'UPI',
+      auto_logout_minutes: 60,
       category_budgets: {},
     },
     expenses: [],
+    incomes: [],
+    borrowRecords: [],
     recurring: [],
     goals: [],
   },
   activeTab: 'dashboard',
   chartTab: 'daily',
   filters: { q: '', category: 'ALL', method: 'ALL', sort: 'newest' },
+  incomeFilters: { q: '', source: 'ALL', sort: 'newest' },
+  borrowFilter: 'ALL',
+  borrowSearch: '',
   reportPeriod: 'month',
 
   CURRENCIES: {
@@ -34,6 +42,7 @@ window.MM = {
     SGD: { symbol: 'SG$', locale: 'en-SG', name: 'Singapore Dollar (SGD)' },
   },
   CATEGORIES: ['Food', 'Transportation', 'Shopping', 'Education', 'Entertainment', 'Bills', 'Health', 'Travel', 'Personal', 'Other'],
+  INCOME_SOURCES: ['Salary', 'Freelance', 'Business', 'Investments', 'Gift', 'Refund', 'Rental', 'Other'],
   METHODS: ['UPI', 'Cash', 'Debit Card', 'Credit Card', 'Bank Transfer', 'Other'],
 
   IDLE_TIMEOUT_MS: 60 * 60 * 1000, // 1 hour
@@ -72,9 +81,12 @@ window.MM = {
   },
 
   isSessionIdleExpired() {
+    const mins = this.state.settings?.auto_logout_minutes;
+    if (mins === 0) return false;
+    const timeoutMs = (Number(mins) > 0 ? Number(mins) : 60) * 60 * 1000;
     const raw = Number(localStorage.getItem(this.LAST_ACTIVITY_KEY) || 0);
     if (!raw) return false;
-    return Date.now() - raw >= this.IDLE_TIMEOUT_MS;
+    return Date.now() - raw >= timeoutMs;
   },
 
   startInactivityWatcher() {
@@ -113,6 +125,8 @@ window.MM = {
     }
     this.state.user = null;
     this.state.expenses = [];
+    this.state.incomes = [];
+    this.state.borrowRecords = [];
     this.state.recurring = [];
     this.state.goals = [];
     const quick = this.getQuickUser();
@@ -440,6 +454,8 @@ window.MM = {
       // ignore network errors on logout
     }
     this.state.expenses = [];
+    this.state.incomes = [];
+    this.state.borrowRecords = [];
     this.state.recurring = [];
     this.state.goals = [];
     const quick = this.getQuickUser();
@@ -455,6 +471,8 @@ window.MM = {
     const s = await MMDB.get('settings', 1);
     if (s) this.state.settings = s;
     this.state.expenses = (await MMDB.getAll('expenses')).sort((a, b) => (b.expense_date || '').localeCompare(a.expense_date || ''));
+    this.state.incomes = (await MMDB.getAll('incomes')).sort((a, b) => (b.income_date || '').localeCompare(a.income_date || ''));
+    this.state.borrowRecords = (await MMDB.getAll('borrow_records')).sort((a, b) => (b.created_at || 0) - (a.created_at || 0));
     this.state.recurring = await MMDB.getAll('recurring_expenses');
     this.state.goals = await MMDB.getAll('savings_goals');
   },
@@ -519,7 +537,9 @@ window.MM = {
     const main = document.getElementById('mainView');
     if (!main) return;
     if (this.activeTab === 'dashboard') this.renderDashboard(main);
+    else if (this.activeTab === 'income') this.renderIncome(main);
     else if (this.activeTab === 'expenses') this.renderExpenses(main);
+    else if (this.activeTab === 'borrow') this.renderBorrow(main);
     else if (this.activeTab === 'budget') this.renderBudget(main);
     else if (this.activeTab === 'recurring') this.renderRecurring(main);
     else if (this.activeTab === 'reports') this.renderReports(main);
@@ -527,9 +547,11 @@ window.MM = {
     lucide.createIcons();
   },
 
-  // ================= DASHBOARD =================
+  // ================= MAIN DASHBOARD =================
   renderDashboard(main) {
     const exps = this.state.expenses;
+    const incs = this.state.incomes;
+    const borrows = this.state.borrowRecords;
     const today = this.todayStr();
     const ym = today.slice(0, 7);
     const now = new Date();
@@ -538,8 +560,16 @@ window.MM = {
     const weekStr = weekStart.toISOString().slice(0, 10);
 
     const todayTotal = exps.filter(e => e.expense_date === today).reduce((a, b) => a + Number(b.amount), 0);
-    const weekTotal  = exps.filter(e => e.expense_date >= weekStr && e.expense_date <= today).reduce((a, b) => a + Number(b.amount), 0);
     const monthTotal = exps.filter(e => (e.expense_date || '').startsWith(ym)).reduce((a, b) => a + Number(b.amount), 0);
+    const monthIncome = incs.filter(i => (i.income_date || '').startsWith(ym)).reduce((a, b) => a + Number(b.amount), 0);
+    const netCashflow = monthIncome - monthTotal;
+
+    const totalBorrowedPending = borrows
+      .filter(b => b.direction === 'borrowed' && b.status !== 'settled')
+      .reduce((a, b) => a + Math.max(0, Number(b.amount) - Number(b.paid_amount || 0)), 0);
+    const totalLentPending = borrows
+      .filter(b => b.direction === 'lent' && b.status !== 'settled')
+      .reduce((a, b) => a + Math.max(0, Number(b.amount) - Number(b.paid_amount || 0)), 0);
 
     const budget = Number(this.state.settings.overall_monthly_budget) || 50000;
     const remaining = budget - monthTotal;
@@ -548,22 +578,30 @@ window.MM = {
 
     const dueRec = this.state.recurring.filter(r => Number(r.active) === 1 && r.next_due_date <= today);
     const recent = exps.slice(0, 5);
+    const recentIncomes = incs.slice(0, 4);
+    const activeBorrows = borrows.filter(b => b.status !== 'settled').slice(0, 4);
 
     main.innerHTML = `
       <div class="space-y-6 animate-view">
         <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div>
-            <h2 class="text-2xl sm:text-3xl font-extrabold text-slate-900 dark:text-white tracking-tight">Financial Overview</h2>
-            <p class="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-0.5">All expenses &amp; budgets are stored privately on your phone / device.</p>
+            <h2 class="text-2xl sm:text-3xl font-extrabold text-slate-900 dark:text-white tracking-tight">Main Dashboard</h2>
+            <p class="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-0.5">Unified overview of your income, expenses, budgets, and 3rd-party borrow/lend.</p>
           </div>
-          <div class="flex items-center gap-2">
+          <div class="flex flex-wrap items-center gap-2">
             ${exps.length === 0 ? `
-              <button onclick="MM.loadSampleData()" class="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl text-xs font-bold bg-amber-500/15 text-amber-600 dark:text-amber-300 border border-amber-500/30">
-                <i data-lucide="sparkles" class="w-4 h-4"></i><span>Load Sample Data</span>
+              <button onclick="MM.loadSampleData()" class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold bg-amber-500/15 text-amber-600 dark:text-amber-300 border border-amber-500/30">
+                <i data-lucide="sparkles" class="w-4 h-4"></i><span>Sample Data</span>
               </button>
             ` : ''}
-            <button onclick="MM.openExpenseModal()" class="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl text-xs font-bold bg-slate-900 dark:bg-emerald-600 text-white shadow-md">
-              <i data-lucide="plus" class="w-4 h-4"></i><span>Quick Add</span>
+            <button onclick="MM.openIncomeModal()" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-500 text-white shadow-sm">
+              <i data-lucide="trending-up" class="w-4 h-4"></i><span>+ Income</span>
+            </button>
+            <button onclick="MM.openExpenseModal()" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-slate-900 dark:bg-slate-800 text-white shadow-sm">
+              <i data-lucide="plus" class="w-4 h-4"></i><span>+ Expense</span>
+            </button>
+            <button onclick="MM.openBorrowModal()" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-indigo-600 hover:bg-indigo-500 text-white shadow-sm">
+              <i data-lucide="handshake" class="w-4 h-4"></i><span>+ Borrow/Lend</span>
             </button>
           </div>
         </div>
@@ -586,10 +624,34 @@ window.MM = {
         ` : ''}
 
         <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-          ${this._statCard('Today Spend', this.fmtCurrency(todayTotal), 'calendar-days', 'emerald')}
-          ${this._statCard('This Week', this.fmtCurrency(weekTotal), 'calendar-range', 'indigo')}
-          ${this._statCard('This Month', this.fmtCurrency(monthTotal), 'trending-up', 'amber')}
-          ${this._statCard(remaining >= 0 ? 'Remaining Budget' : 'Over Budget', this.fmtCurrency(Math.abs(remaining)), 'piggy-bank', remaining >= 0 ? 'teal' : 'rose')}
+          ${this._statCard('Month Income', this.fmtCurrency(monthIncome), 'trending-up', 'emerald')}
+          ${this._statCard('Month Expenses', this.fmtCurrency(monthTotal), 'receipt', 'rose')}
+          ${this._statCard('Net Cashflow', (netCashflow >= 0 ? '+' : '-') + this.fmtCurrency(Math.abs(netCashflow)), 'wallet', netCashflow >= 0 ? 'teal' : 'amber')}
+          ${this._statCard('Today Spend', this.fmtCurrency(todayTotal), 'calendar-days', 'indigo')}
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          <div onclick="MM.switchTab('borrow')" class="glass-card glass-card-hover rounded-3xl p-4 sm:p-5 cursor-pointer flex items-center justify-between">
+            <div>
+              <div class="text-[11px] font-bold uppercase tracking-wider text-slate-400">3rd-Party Borrowed (You Owe)</div>
+              <div class="text-xl font-extrabold font-mono-num text-rose-500 mt-1">${this.fmtCurrency(totalBorrowedPending)}</div>
+            </div>
+            <div class="w-10 h-10 rounded-2xl bg-rose-500/15 text-rose-500 flex items-center justify-center"><i data-lucide="arrow-down-left" class="w-5 h-5"></i></div>
+          </div>
+          <div onclick="MM.switchTab('borrow')" class="glass-card glass-card-hover rounded-3xl p-4 sm:p-5 cursor-pointer flex items-center justify-between">
+            <div>
+              <div class="text-[11px] font-bold uppercase tracking-wider text-slate-400">3rd-Party Lent (Owed to You)</div>
+              <div class="text-xl font-extrabold font-mono-num text-emerald-500 mt-1">${this.fmtCurrency(totalLentPending)}</div>
+            </div>
+            <div class="w-10 h-10 rounded-2xl bg-emerald-500/15 text-emerald-500 flex items-center justify-center"><i data-lucide="arrow-up-right" class="w-5 h-5"></i></div>
+          </div>
+          <div onclick="MM.switchTab('budget')" class="glass-card glass-card-hover rounded-3xl p-4 sm:p-5 cursor-pointer flex items-center justify-between">
+            <div>
+              <div class="text-[11px] font-bold uppercase tracking-wider text-slate-400">${remaining >= 0 ? 'Budget Remaining' : 'Over Budget'}</div>
+              <div class="text-xl font-extrabold font-mono-num ${remaining >= 0 ? 'text-teal-500' : 'text-rose-500'} mt-1">${this.fmtCurrency(Math.abs(remaining))}</div>
+            </div>
+            <div class="w-10 h-10 rounded-2xl bg-teal-500/15 text-teal-500 flex items-center justify-center"><i data-lucide="piggy-bank" class="w-5 h-5"></i></div>
+          </div>
         </div>
 
         <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
@@ -621,27 +683,441 @@ window.MM = {
               </div>
             </div>
             <div class="mt-5 w-full space-y-2 text-xs">
+              <div class="flex justify-between text-slate-500"><span>Income</span><span class="font-bold text-emerald-500 font-mono-num">${this.fmtCurrency(monthIncome)}</span></div>
               <div class="flex justify-between text-slate-500"><span>Spent</span><span class="font-bold text-slate-900 dark:text-white font-mono-num">${this.fmtCurrency(monthTotal)}</span></div>
               <div class="flex justify-between text-slate-500"><span>Monthly Limit</span><span class="font-bold text-slate-900 dark:text-white font-mono-num">${this.fmtCurrency(budget)}</span></div>
-              <div class="flex justify-between text-slate-500"><span>Transactions</span><span class="font-bold text-slate-900 dark:text-white font-mono-num">${exps.length}</span></div>
             </div>
           </div>
         </div>
 
-        <div class="glass-card rounded-3xl p-5 sm:p-6">
-          <div class="flex items-center justify-between mb-4">
-            <h3 class="text-base font-extrabold text-slate-900 dark:text-white">Recent Transactions</h3>
-            <button onclick="MM.switchTab('expenses')" class="text-xs font-bold text-emerald-500 hover:underline">View All &rarr;</button>
+        <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+          <div class="glass-card rounded-3xl p-5 sm:p-6">
+            <div class="flex items-center justify-between mb-4">
+              <h3 class="text-base font-extrabold text-slate-900 dark:text-white">Recent Expenses</h3>
+              <button onclick="MM.switchTab('expenses')" class="text-xs font-bold text-emerald-500 hover:underline">View All &rarr;</button>
+            </div>
+            ${recent.length === 0 ? `<div class="py-8 text-center text-xs text-slate-400">No expenses yet. Click "+ Expense" to start!</div>` : `
+              <div class="divide-y divide-slate-100 dark:divide-slate-800/70">
+                ${recent.map(e => this._expenseRow(e)).join('')}
+              </div>
+            `}
           </div>
-          ${recent.length === 0 ? `<div class="py-8 text-center text-xs text-slate-400">No expenses yet. Click "Add Expense" or "Load Sample Data" to start!</div>` : `
+
+          <div class="space-y-6">
+            <div class="glass-card rounded-3xl p-5 sm:p-6">
+              <div class="flex items-center justify-between mb-3">
+                <h3 class="text-base font-extrabold text-slate-900 dark:text-white">Recent Income</h3>
+                <button onclick="MM.switchTab('income')" class="text-xs font-bold text-emerald-500 hover:underline">Income Tracker &rarr;</button>
+              </div>
+              ${recentIncomes.length === 0 ? `<div class="py-5 text-center text-xs text-slate-400">No income entries yet. Click "+ Income" to log salary or earnings.</div>` : `
+                <div class="divide-y divide-slate-100 dark:divide-slate-800/70">
+                  ${recentIncomes.map(i => `
+                    <div class="py-2.5 flex items-center justify-between gap-3">
+                      <div class="min-w-0">
+                        <div class="text-sm font-bold text-slate-900 dark:text-white truncate">${this.esc(i.title)}</div>
+                        <div class="text-[11px] text-slate-500">${this.esc(i.source)} &bull; ${this.esc(i.income_date)}</div>
+                      </div>
+                      <div class="text-sm font-extrabold font-mono-num text-emerald-500 shrink-0">+${this.fmtCurrency(i.amount)}</div>
+                    </div>
+                  `).join('')}
+                </div>
+              `}
+            </div>
+
+            <div class="glass-card rounded-3xl p-5 sm:p-6">
+              <div class="flex items-center justify-between mb-3">
+                <h3 class="text-base font-extrabold text-slate-900 dark:text-white">Active 3rd-Party Borrow / Lend</h3>
+                <button onclick="MM.switchTab('borrow')" class="text-xs font-bold text-indigo-500 hover:underline">Manage &rarr;</button>
+              </div>
+              ${activeBorrows.length === 0 ? `<div class="py-5 text-center text-xs text-slate-400">No pending borrowed or lent records.</div>` : `
+                <div class="divide-y divide-slate-100 dark:divide-slate-800/70">
+                  ${activeBorrows.map(b => {
+                    const rem = Math.max(0, Number(b.amount) - Number(b.paid_amount || 0));
+                    const isLent = b.direction === 'lent';
+                    return `
+                      <div class="py-2.5 flex items-center justify-between gap-3">
+                        <div class="min-w-0">
+                          <div class="text-sm font-bold text-slate-900 dark:text-white truncate">${this.esc(b.person_name)}</div>
+                          <div class="text-[11px] text-slate-500">${isLent ? 'Owed to you' : 'You owe'}${b.due_date ? ` &bull; Due ${this.esc(b.due_date)}` : ''}</div>
+                        </div>
+                        <div class="text-sm font-extrabold font-mono-num ${isLent ? 'text-emerald-500' : 'text-rose-500'} shrink-0">${this.fmtCurrency(rem)}</div>
+                      </div>
+                    `;
+                  }).join('')}
+                </div>
+              `}
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+    MMCharts.renderDashboardChart('dashMainChart', this.chartTab, exps, (v) => this.fmtCurrency(v));
+  },
+
+  // ================= INCOME TRACKER =================
+  renderIncome(main) {
+    const f = this.incomeFilters;
+    const today = this.todayStr();
+    const ym = today.slice(0, 7);
+    const incs = this.state.incomes;
+    const monthIncome = incs.filter(i => (i.income_date || '').startsWith(ym)).reduce((a, b) => a + Number(b.amount), 0);
+    const totalIncome = incs.reduce((a, b) => a + Number(b.amount), 0);
+    const incomeGoal = Number(this.state.settings.monthly_income_goal) || 80000;
+    const goalPct = incomeGoal > 0 ? Math.min(100, (monthIncome / incomeGoal) * 100) : 0;
+
+    const sourceTotals = {};
+    incs.forEach(i => { sourceTotals[i.source] = (sourceTotals[i.source] || 0) + Number(i.amount); });
+    const topSource = Object.entries(sourceTotals).sort((a, b) => b[1] - a[1])[0]?.[0] || '—';
+
+    let list = incs.filter(i => {
+      if (f.source !== 'ALL' && i.source !== f.source) return false;
+      if (f.q) {
+        const hay = `${i.title} ${i.source} ${i.notes || ''}`.toLowerCase();
+        if (!hay.includes(f.q.toLowerCase())) return false;
+      }
+      return true;
+    });
+    if (f.sort === 'highest') list = [...list].sort((a, b) => Number(b.amount) - Number(a.amount));
+    else if (f.sort === 'lowest') list = [...list].sort((a, b) => Number(a.amount) - Number(b.amount));
+    else if (f.sort === 'oldest') list = [...list].sort((a, b) => (a.income_date || '').localeCompare(b.income_date || ''));
+
+    main.innerHTML = `
+      <div class="space-y-5 animate-view">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <h2 class="text-2xl font-extrabold text-slate-900 dark:text-white">Income Tracker</h2>
+            <p class="text-xs text-slate-500">Track salary, freelance, business, investments, and all income details.</p>
+          </div>
+          <button onclick="MM.openIncomeModal()" class="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-500 text-white shadow-sm self-start">
+            <i data-lucide="plus" class="w-4 h-4"></i><span>Add Income</span>
+          </button>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          ${this._statCard('This Month Income', this.fmtCurrency(monthIncome), 'trending-up', 'emerald')}
+          ${this._statCard('All-Time Income', this.fmtCurrency(totalIncome), 'wallet', 'teal')}
+          ${this._statCard('Top Source', this.esc(topSource), 'award', 'indigo')}
+        </div>
+
+        <div class="glass-card rounded-3xl p-4 sm:p-5 space-y-2">
+          <div class="flex items-center justify-between text-xs">
+            <span class="font-bold text-slate-600 dark:text-slate-300">Monthly Income Goal Progress</span>
+            <span class="font-extrabold font-mono-num text-emerald-500">${this.fmtCurrency(monthIncome)} / ${this.fmtCurrency(incomeGoal)} (${Math.round(goalPct)}%)</span>
+          </div>
+          <div class="h-2.5 w-full rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
+            <div class="h-full rounded-full bg-gradient-to-r from-emerald-500 to-teal-500 transition-all" style="width:${goalPct}%"></div>
+          </div>
+        </div>
+
+        <div class="glass-card rounded-3xl p-4 flex flex-col sm:flex-row gap-3">
+          <input type="text" placeholder="Search income title, source, notes..." value="${this.esc(f.q)}" oninput="MM.incomeFilters.q=this.value; MM.renderCurrentTab()" class="flex-1 px-3.5 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs sm:text-sm">
+          <select onchange="MM.incomeFilters.source=this.value; MM.renderCurrentTab()" class="px-3.5 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs font-bold">
+            <option value="ALL">All Sources</option>
+            ${this.INCOME_SOURCES.map(s => `<option value="${s}" ${f.source === s ? 'selected' : ''}>${s}</option>`).join('')}
+          </select>
+          <select onchange="MM.incomeFilters.sort=this.value; MM.renderCurrentTab()" class="px-3.5 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs font-bold">
+            <option value="newest" ${f.sort === 'newest' ? 'selected' : ''}>Newest First</option>
+            <option value="oldest" ${f.sort === 'oldest' ? 'selected' : ''}>Oldest First</option>
+            <option value="highest" ${f.sort === 'highest' ? 'selected' : ''}>Highest Amount</option>
+            <option value="lowest" ${f.sort === 'lowest' ? 'selected' : ''}>Lowest Amount</option>
+          </select>
+        </div>
+
+        <div class="glass-card rounded-3xl p-4 sm:p-6">
+          ${list.length === 0 ? `<div class="py-10 text-center text-xs text-slate-400">No income records found. Click "+ Add Income" to record your earnings.</div>` : `
             <div class="divide-y divide-slate-100 dark:divide-slate-800/70">
-              ${recent.map(e => this._expenseRow(e)).join('')}
+              ${list.map(i => `
+                <div class="py-3.5 flex items-center justify-between gap-3">
+                  <div class="min-w-0">
+                    <div class="flex items-center gap-2">
+                      <span class="font-bold text-sm text-slate-900 dark:text-white truncate">${this.esc(i.title)}</span>
+                      <span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">${this.esc(i.source)}</span>
+                    </div>
+                    <div class="text-xs text-slate-500 mt-0.5">${this.esc(i.income_date)} &bull; ${this.esc(i.payment_method)}${i.notes ? ` &bull; ${this.esc(i.notes)}` : ''}</div>
+                  </div>
+                  <div class="flex items-center gap-2 shrink-0">
+                    <span class="font-extrabold font-mono-num text-sm text-emerald-500">+${this.fmtCurrency(i.amount)}</span>
+                    <button onclick="MM.openIncomeModal('${i.id}')" title="Edit" class="p-1.5 rounded-lg hover:bg-slate-200 dark:hover:bg-slate-800 text-slate-500"><i data-lucide="pencil" class="w-4 h-4"></i></button>
+                    <button onclick="MM.deleteIncome('${i.id}')" title="Delete" class="p-1.5 rounded-lg hover:bg-rose-500/15 text-rose-500"><i data-lucide="trash-2" class="w-4 h-4"></i></button>
+                  </div>
+                </div>
+              `).join('')}
             </div>
           `}
         </div>
       </div>
     `;
-    MMCharts.renderDashboardChart('dashMainChart', this.chartTab, exps, (v) => this.fmtCurrency(v));
+  },
+
+  openIncomeModal(editId = '') {
+    const inc = editId ? this.state.incomes.find(i => i.id === editId) : null;
+    const defaultMethod = inc?.payment_method || this.state.settings.default_payment_method || 'Bank Transfer';
+    this.openModal(`
+      <h3 class="text-lg font-extrabold text-slate-900 dark:text-white mb-4">${inc ? 'Edit Income' : 'Add Income Details'}</h3>
+      <form onsubmit="MM.submitIncome(event, '${editId}')" class="space-y-3">
+        <div>
+          <label class="block text-xs font-bold text-slate-500 mb-1">Income Title</label>
+          <input type="text" id="incTitle" required value="${this.esc(inc?.title || '')}" placeholder="e.g. Monthly Salary, Freelance Project" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-sm">
+        </div>
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="block text-xs font-bold text-slate-500 mb-1">Amount</label>
+            <input type="number" step="0.01" min="0.01" id="incAmt" required value="${inc ? Number(inc.amount) : ''}" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-sm font-mono-num">
+          </div>
+          <div>
+            <label class="block text-xs font-bold text-slate-500 mb-1">Date Received</label>
+            <input type="date" id="incDate" required value="${inc?.income_date || this.todayStr()}" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-sm">
+          </div>
+        </div>
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="block text-xs font-bold text-slate-500 mb-1">Income Source</label>
+            <select id="incSource" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-sm">
+              ${this.INCOME_SOURCES.map(s => `<option value="${s}" ${inc?.source === s ? 'selected' : ''}>${s}</option>`).join('')}
+            </select>
+          </div>
+          <div>
+            <label class="block text-xs font-bold text-slate-500 mb-1">Credited To</label>
+            <select id="incMethod" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-sm">
+              ${this.METHODS.map(m => `<option value="${m}" ${defaultMethod === m ? 'selected' : ''}>${m}</option>`).join('')}
+            </select>
+          </div>
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-slate-500 mb-1">Income Details / Notes</label>
+          <textarea id="incNotes" rows="2" placeholder="Client name, payer, invoice ref..." class="w-full px-3.5 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-sm">${this.esc(inc?.notes || '')}</textarea>
+        </div>
+        <div class="flex justify-end gap-2 pt-3">
+          <button type="button" onclick="MM.closeModal()" class="px-4 py-2 rounded-xl text-xs font-bold bg-slate-200 dark:bg-slate-800">Cancel</button>
+          <button type="submit" class="px-5 py-2 rounded-xl text-xs font-bold bg-emerald-600 text-white">Save Income</button>
+        </div>
+      </form>
+    `);
+  },
+
+  async submitIncome(e, id) {
+    e.preventDefault();
+    const now = Date.now();
+    await MMDB.put('incomes', {
+      id: id || MMDB.uid('inc'),
+      title: document.getElementById('incTitle').value.trim(),
+      amount: Number(document.getElementById('incAmt').value),
+      income_date: document.getElementById('incDate').value,
+      source: document.getElementById('incSource').value,
+      payment_method: document.getElementById('incMethod').value,
+      notes: document.getElementById('incNotes').value.trim(),
+      created_at: now,
+      updated_at: now,
+    });
+    this.toast('Income saved!', 'success');
+    this.closeModal();
+    await this.refreshState();
+    this.renderCurrentTab();
+  },
+
+  async deleteIncome(id) {
+    if (!confirm('Delete this income record?')) return;
+    await MMDB.del('incomes', id);
+    this.toast('Income deleted', 'info');
+    await this.refreshState();
+    this.renderCurrentTab();
+  },
+
+  // ================= 3RD-PARTY BORROW & LEND TRACKER =================
+  renderBorrow(main) {
+    const records = this.state.borrowRecords;
+    const borrowedPending = records.filter(r => r.direction === 'borrowed' && r.status !== 'settled').reduce((a, r) => a + Math.max(0, Number(r.amount) - Number(r.paid_amount || 0)), 0);
+    const lentPending = records.filter(r => r.direction === 'lent' && r.status !== 'settled').reduce((a, r) => a + Math.max(0, Number(r.amount) - Number(r.paid_amount || 0)), 0);
+    const netBalance = lentPending - borrowedPending;
+
+    const list = records.filter(r => {
+      if (this.borrowFilter === 'borrowed' && r.direction !== 'borrowed') return false;
+      if (this.borrowFilter === 'lent' && r.direction !== 'lent') return false;
+      if (this.borrowFilter === 'pending' && r.status === 'settled') return false;
+      if (this.borrowFilter === 'settled' && r.status !== 'settled') return false;
+      if (this.borrowSearch) {
+        const hay = `${r.person_name} ${r.notes || ''}`.toLowerCase();
+        if (!hay.includes(this.borrowSearch.toLowerCase())) return false;
+      }
+      return true;
+    });
+
+    main.innerHTML = `
+      <div class="space-y-5 animate-view">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <h2 class="text-2xl font-extrabold text-slate-900 dark:text-white">3rd-Party Borrow &amp; Lend Tracker</h2>
+            <p class="text-xs text-slate-500">Track money borrowed from or lent to friends, colleagues, and third parties.</p>
+          </div>
+          <button onclick="MM.openBorrowModal()" class="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl text-xs font-bold bg-indigo-600 hover:bg-indigo-500 text-white shadow-sm self-start">
+            <i data-lucide="plus" class="w-4 h-4"></i><span>Add Borrow / Lend</span>
+          </button>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          ${this._statCard('You Borrowed (Owe)', this.fmtCurrency(borrowedPending), 'arrow-down-left', 'rose')}
+          ${this._statCard('You Lent (Owed to You)', this.fmtCurrency(lentPending), 'arrow-up-right', 'emerald')}
+          ${this._statCard('Net Balance', (netBalance >= 0 ? '+' : '-') + this.fmtCurrency(Math.abs(netBalance)), 'scale', netBalance >= 0 ? 'teal' : 'amber')}
+        </div>
+
+        <div class="glass-card rounded-3xl p-4 flex flex-col sm:flex-row gap-3">
+          <input type="text" placeholder="Search person name or notes..." value="${this.esc(this.borrowSearch)}" oninput="MM.borrowSearch=this.value; MM.renderCurrentTab()" class="flex-1 px-3.5 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs sm:text-sm">
+          <div class="flex flex-wrap gap-1.5">
+            ${[
+              ['ALL', 'All'],
+              ['borrowed', 'Borrowed'],
+              ['lent', 'Lent'],
+              ['pending', 'Unsettled'],
+              ['settled', 'Settled'],
+            ].map(([k, lbl]) => `
+              <button onclick="MM.borrowFilter='${k}'; MM.renderCurrentTab()" class="px-3 py-2 rounded-xl text-xs font-bold transition-all ${this.borrowFilter === k ? 'bg-indigo-600 text-white' : 'bg-slate-100 dark:bg-slate-800 text-slate-500'}">${lbl}</button>
+            `).join('')}
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+          ${list.length === 0 ? `
+            <div class="md:col-span-2 glass-card rounded-3xl p-10 text-center text-xs text-slate-400">No third-party borrow/lend records found.</div>
+          ` : list.map(r => {
+            const total = Number(r.amount) || 0;
+            const paid = Number(r.paid_amount) || 0;
+            const rem = Math.max(0, total - paid);
+            const pct = total > 0 ? Math.min(100, (paid / total) * 100) : 0;
+            const isLent = r.direction === 'lent';
+            const isSettled = r.status === 'settled' || rem <= 0;
+            return `
+              <div class="glass-card rounded-3xl p-5 space-y-3">
+                <div class="flex items-start justify-between gap-2">
+                  <div>
+                    <div class="flex items-center gap-2">
+                      <span class="font-extrabold text-base text-slate-900 dark:text-white">${this.esc(r.person_name)}</span>
+                      <span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase ${isLent ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400' : 'bg-rose-500/15 text-rose-600 dark:text-rose-400'}">${isLent ? 'Lent' : 'Borrowed'}</span>
+                      <span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase ${isSettled ? 'bg-teal-500/15 text-teal-500' : 'bg-amber-500/15 text-amber-500'}">${isSettled ? 'Settled' : r.status}</span>
+                    </div>
+                    <div class="text-xs text-slate-500 mt-0.5">${r.due_date ? `Due: ${this.esc(r.due_date)}` : 'No due date'}${r.notes ? ` &bull; ${this.esc(r.notes)}` : ''}</div>
+                  </div>
+                  <div class="flex items-center gap-1">
+                    <button onclick="MM.openBorrowModal('${r.id}')" title="Edit" class="p-1.5 rounded-lg hover:bg-slate-200 dark:hover:bg-slate-800 text-slate-500"><i data-lucide="pencil" class="w-4 h-4"></i></button>
+                    <button onclick="MM.deleteBorrow('${r.id}')" title="Delete" class="p-1.5 rounded-lg hover:bg-rose-500/15 text-rose-500"><i data-lucide="trash-2" class="w-4 h-4"></i></button>
+                  </div>
+                </div>
+
+                <div class="flex items-baseline justify-between text-xs">
+                  <span class="text-slate-500">Remaining: <strong class="text-sm font-mono-num ${isLent ? 'text-emerald-500' : 'text-rose-500'}">${this.fmtCurrency(rem)}</strong></span>
+                  <span class="text-slate-500 font-mono-num">${this.fmtCurrency(paid)} / ${this.fmtCurrency(total)}</span>
+                </div>
+                <div class="h-2 rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
+                  <div class="h-full rounded-full ${isSettled ? 'bg-teal-500' : 'bg-indigo-500'}" style="width:${pct}%"></div>
+                </div>
+
+                ${!isSettled ? `
+                  <div class="flex gap-2 pt-1">
+                    <button onclick="MM.recordBorrowPayment('${r.id}', false)" class="flex-1 py-2 rounded-xl text-xs font-bold bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700">Record Payment</button>
+                    <button onclick="MM.recordBorrowPayment('${r.id}', true)" class="px-3.5 py-2 rounded-xl text-xs font-bold bg-emerald-600 text-white">Mark Settled</button>
+                  </div>
+                ` : ''}
+              </div>
+            `;
+          }).join('')}
+        </div>
+      </div>
+    `;
+  },
+
+  openBorrowModal(editId = '') {
+    const r = editId ? this.state.borrowRecords.find(b => b.id === editId) : null;
+    this.openModal(`
+      <h3 class="text-lg font-extrabold text-slate-900 dark:text-white mb-4">${r ? 'Edit Borrow / Lend' : 'New 3rd-Party Borrow / Lend'}</h3>
+      <form onsubmit="MM.submitBorrow(event, '${editId}')" class="space-y-3">
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="block text-xs font-bold text-slate-500 mb-1">Person / 3rd Party Name</label>
+            <input type="text" id="brwPerson" required value="${this.esc(r?.person_name || '')}" placeholder="e.g. Rahul, Alex" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-sm">
+          </div>
+          <div>
+            <label class="block text-xs font-bold text-slate-500 mb-1">Type</label>
+            <select id="brwDir" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-sm">
+              <option value="borrowed" ${r?.direction !== 'lent' ? 'selected' : ''}>I Borrowed (I Owe)</option>
+              <option value="lent" ${r?.direction === 'lent' ? 'selected' : ''}>I Lent (Owed to Me)</option>
+            </select>
+          </div>
+        </div>
+        <div class="grid grid-cols-3 gap-3">
+          <div>
+            <label class="block text-xs font-bold text-slate-500 mb-1">Total Amount</label>
+            <input type="number" step="0.01" min="0.01" id="brwAmt" required value="${r ? Number(r.amount) : ''}" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-sm font-mono-num">
+          </div>
+          <div>
+            <label class="block text-xs font-bold text-slate-500 mb-1">Paid So Far</label>
+            <input type="number" step="0.01" min="0" id="brwPaid" value="${r ? Number(r.paid_amount || 0) : 0}" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-sm font-mono-num">
+          </div>
+          <div>
+            <label class="block text-xs font-bold text-slate-500 mb-1">Due Date</label>
+            <input type="date" id="brwDue" value="${r?.due_date || ''}" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-sm">
+          </div>
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-slate-500 mb-1">Notes</label>
+          <textarea id="brwNotes" rows="2" placeholder="Reason or repayment details..." class="w-full px-3.5 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-sm">${this.esc(r?.notes || '')}</textarea>
+        </div>
+        <div class="flex justify-end gap-2 pt-3">
+          <button type="button" onclick="MM.closeModal()" class="px-4 py-2 rounded-xl text-xs font-bold bg-slate-200 dark:bg-slate-800">Cancel</button>
+          <button type="submit" class="px-5 py-2 rounded-xl text-xs font-bold bg-indigo-600 text-white">Save Record</button>
+        </div>
+      </form>
+    `);
+  },
+
+  async submitBorrow(e, id) {
+    e.preventDefault();
+    const now = Date.now();
+    const amt = Number(document.getElementById('brwAmt').value);
+    const paid = Math.min(amt, Math.max(0, Number(document.getElementById('brwPaid').value) || 0));
+    const status = paid >= amt && amt > 0 ? 'settled' : paid > 0 ? 'partial' : 'pending';
+    await MMDB.put('borrow_records', {
+      id: id || MMDB.uid('brw'),
+      person_name: document.getElementById('brwPerson').value.trim(),
+      direction: document.getElementById('brwDir').value,
+      amount: amt,
+      paid_amount: paid,
+      due_date: document.getElementById('brwDue').value,
+      status,
+      notes: document.getElementById('brwNotes').value.trim(),
+      created_at: now,
+      updated_at: now,
+    });
+    this.toast('Borrow/Lend record saved!', 'success');
+    this.closeModal();
+    await this.refreshState();
+    this.renderCurrentTab();
+  },
+
+  async recordBorrowPayment(id, settleFull = false) {
+    const r = this.state.borrowRecords.find(b => b.id === id);
+    if (!r) return;
+    const total = Number(r.amount) || 0;
+    let newPaid = total;
+    if (!settleFull) {
+      const rem = Math.max(0, total - Number(r.paid_amount || 0));
+      const inp = prompt(`Enter payment amount (Remaining: ${rem}):`);
+      if (!inp || Number(inp) <= 0) return;
+      newPaid = Math.min(total, Number(r.paid_amount || 0) + Number(inp));
+    }
+    r.paid_amount = newPaid;
+    r.status = newPaid >= total ? 'settled' : newPaid > 0 ? 'partial' : 'pending';
+    r.updated_at = Date.now();
+    await MMDB.put('borrow_records', r);
+    this.toast(r.status === 'settled' ? 'Marked as settled!' : 'Payment recorded!', 'success');
+    await this.refreshState();
+    this.renderCurrentTab();
+  },
+
+  async deleteBorrow(id) {
+    if (!confirm('Delete this borrow/lend record?')) return;
+    await MMDB.del('borrow_records', id);
+    this.toast('Record deleted', 'info');
+    await this.refreshState();
+    this.renderCurrentTab();
   },
 
   setChartTab(tab) {
@@ -971,9 +1447,33 @@ window.MM = {
               </select>
             </div>
           </div>
-          <div>
-            <label class="block text-xs font-bold text-slate-500 mb-1">Overall Monthly Budget</label>
-            <input type="number" id="setBudget" required min="1" value="${Number(s.overall_monthly_budget)}" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm font-mono-num">
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label class="block text-xs font-bold text-slate-500 mb-1">Overall Monthly Budget</label>
+              <input type="number" id="setBudget" required min="1" value="${Number(s.overall_monthly_budget)}" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm font-mono-num">
+            </div>
+            <div>
+              <label class="block text-xs font-bold text-slate-500 mb-1">Monthly Income Goal</label>
+              <input type="number" id="setIncomeGoal" required min="1" value="${Number(s.monthly_income_goal || 80000)}" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm font-mono-num">
+            </div>
+            <div>
+              <label class="block text-xs font-bold text-slate-500 mb-1">Default Payment Method</label>
+              <select id="setDefaultMethod" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm">
+                ${this.METHODS.map(m => `<option value="${m}" ${(s.default_payment_method || 'UPI') === m ? 'selected' : ''}>${m}</option>`).join('')}
+              </select>
+            </div>
+            <div>
+              <label class="block text-xs font-bold text-slate-500 mb-1">Auto-Logout Inactivity Timer</label>
+              <select id="setAutoLogout" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm">
+                ${[
+                  [15, '15 Minutes'],
+                  [30, '30 Minutes'],
+                  [60, '1 Hour (Recommended)'],
+                  [120, '2 Hours'],
+                  [0, 'Never'],
+                ].map(([val, lbl]) => `<option value="${val}" ${(s.auto_logout_minutes ?? 60) === val ? 'selected' : ''}>${lbl}</option>`).join('')}
+              </select>
+            </div>
           </div>
           <button type="submit" class="w-full sm:w-auto px-6 py-2.5 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-500 text-white shadow-sm">Save Preferences</button>
         </form>
@@ -1417,6 +1917,9 @@ window.MM = {
     this.state.settings.currency = document.getElementById('setCurr').value;
     this.state.settings.theme = document.getElementById('setTheme').value;
     this.state.settings.overall_monthly_budget = Number(document.getElementById('setBudget').value) || 50000;
+    this.state.settings.monthly_income_goal = Number(document.getElementById('setIncomeGoal').value) || 80000;
+    this.state.settings.default_payment_method = document.getElementById('setDefaultMethod').value || 'UPI';
+    this.state.settings.auto_logout_minutes = Number(document.getElementById('setAutoLogout').value);
     localStorage.setItem('mm_theme', this.state.settings.theme);
     await MMDB.put('settings', this.state.settings);
     this.applyTheme();

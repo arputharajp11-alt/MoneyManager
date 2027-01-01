@@ -195,6 +195,9 @@ function formatSettingsRow(row) {
     currency: row.currency || 'INR',
     theme: row.theme || 'light',
     overall_monthly_budget: Number(row.overall_monthly_budget) || 50000,
+    monthly_income_goal: Number(row.monthly_income_goal) || 80000,
+    default_payment_method: row.default_payment_method || 'UPI',
+    auto_logout_minutes: row.auto_logout_minutes !== undefined && row.auto_logout_minutes !== null ? Number(row.auto_logout_minutes) : 60,
     category_budgets: categoryBudgets,
     updated_at: row.updated_at,
   };
@@ -210,8 +213,8 @@ async function ensureUserSettings(db, userId) {
   const now = new Date().toISOString();
   await db
     .prepare(
-      `INSERT INTO settings (user_id, currency, theme, overall_monthly_budget, category_budgets, updated_at)
-       VALUES (?, 'INR', 'light', 50000, ?, ?)`
+      `INSERT INTO settings (user_id, currency, theme, overall_monthly_budget, monthly_income_goal, default_payment_method, auto_logout_minutes, category_budgets, updated_at)
+       VALUES (?, 'INR', 'light', 50000, 80000, 'UPI', 60, ?, ?)`
     )
     .bind(userId, JSON.stringify(DEFAULT_CATEGORY_BUDGETS), now)
     .run();
@@ -222,6 +225,9 @@ async function ensureUserSettings(db, userId) {
     currency: 'INR',
     theme: 'light',
     overall_monthly_budget: 50000,
+    monthly_income_goal: 80000,
+    default_payment_method: 'UPI',
+    auto_logout_minutes: 60,
     category_budgets: { ...DEFAULT_CATEGORY_BUDGETS },
     updated_at: now,
   };
@@ -242,19 +248,25 @@ async function upsertStoreItem(db, userId, store, item) {
     const currency = String(item.currency || 'INR');
     const theme = String(item.theme || 'light');
     const budget = Number(item.overall_monthly_budget) || 50000;
+    const incomeGoal = Number(item.monthly_income_goal) || 80000;
+    const defaultMethod = String(item.default_payment_method || 'UPI');
+    const autoLogoutMin = item.auto_logout_minutes !== undefined && item.auto_logout_minutes !== null ? Number(item.auto_logout_minutes) : 60;
     const catBudgets = JSON.stringify(item.category_budgets || DEFAULT_CATEGORY_BUDGETS);
     await db
       .prepare(
-        `INSERT INTO settings (user_id, currency, theme, overall_monthly_budget, category_budgets, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?)
+        `INSERT INTO settings (user_id, currency, theme, overall_monthly_budget, monthly_income_goal, default_payment_method, auto_logout_minutes, category_budgets, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(user_id) DO UPDATE SET
            currency = excluded.currency,
            theme = excluded.theme,
            overall_monthly_budget = excluded.overall_monthly_budget,
+           monthly_income_goal = excluded.monthly_income_goal,
+           default_payment_method = excluded.default_payment_method,
+           auto_logout_minutes = excluded.auto_logout_minutes,
            category_budgets = excluded.category_budgets,
            updated_at = excluded.updated_at`
       )
-      .bind(userId, currency, theme, budget, catBudgets, updatedAt)
+      .bind(userId, currency, theme, budget, incomeGoal, defaultMethod, autoLogoutMin, catBudgets, updatedAt)
       .run();
     return 1;
   }
@@ -344,6 +356,75 @@ async function upsertStoreItem(db, userId, store, item) {
         Number(item.current_amount) || 0,
         String(item.color || '#10B981'),
         Number(item.created_at) || now
+      )
+      .run();
+    return id;
+  }
+
+  if (store === 'incomes') {
+    const id = String(item.id || `inc_${randomHex(8)}`);
+    await db
+      .prepare(
+        `INSERT INTO incomes (id, user_id, title, amount, income_date, source, payment_method, notes, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET
+           title = excluded.title,
+           amount = excluded.amount,
+           income_date = excluded.income_date,
+           source = excluded.source,
+           payment_method = excluded.payment_method,
+           notes = excluded.notes,
+           updated_at = excluded.updated_at
+         WHERE incomes.user_id = excluded.user_id`
+      )
+      .bind(
+        id,
+        userId,
+        String(item.title || '').trim(),
+        Number(item.amount) || 0,
+        String(item.income_date || new Date().toISOString().slice(0, 10)),
+        String(item.source || 'Salary'),
+        String(item.payment_method || 'Bank Transfer'),
+        String(item.notes || ''),
+        Number(item.created_at) || now,
+        Number(item.updated_at) || now
+      )
+      .run();
+    return id;
+  }
+
+  if (store === 'borrow_records') {
+    const id = String(item.id || `brw_${randomHex(8)}`);
+    const totalAmt = Number(item.amount) || 0;
+    const paidAmt = Math.min(totalAmt, Math.max(0, Number(item.paid_amount) || 0));
+    const status = paidAmt >= totalAmt && totalAmt > 0 ? 'settled' : paidAmt > 0 ? 'partial' : 'pending';
+    await db
+      .prepare(
+        `INSERT INTO borrow_records (id, user_id, person_name, direction, amount, paid_amount, due_date, status, notes, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET
+           person_name = excluded.person_name,
+           direction = excluded.direction,
+           amount = excluded.amount,
+           paid_amount = excluded.paid_amount,
+           due_date = excluded.due_date,
+           status = excluded.status,
+           notes = excluded.notes,
+           updated_at = excluded.updated_at
+         WHERE borrow_records.user_id = excluded.user_id`
+      )
+      .bind(
+        id,
+        userId,
+        String(item.person_name || '').trim(),
+        item.direction === 'lent' ? 'lent' : 'borrowed',
+        totalAmt,
+        paidAmt,
+        String(item.due_date || ''),
+        String(item.status || status),
+        String(item.notes || ''),
+        Number(item.created_at) || now,
+        Number(item.updated_at) || now
       )
       .run();
     return id;
@@ -640,6 +721,18 @@ async function handleApi(request, env) {
     const goals = (
       await db.prepare('SELECT * FROM savings_goals WHERE user_id = ?').bind(user.id).all()
     ).results || [];
+    const incomes = (
+      await db
+        .prepare('SELECT * FROM incomes WHERE user_id = ? ORDER BY income_date DESC, created_at DESC')
+        .bind(user.id)
+        .all()
+    ).results || [];
+    const borrowRecords = (
+      await db
+        .prepare('SELECT * FROM borrow_records WHERE user_id = ? ORDER BY created_at DESC')
+        .bind(user.id)
+        .all()
+    ).results || [];
 
     return json({
       app: 'MoneyManager-D1',
@@ -649,6 +742,8 @@ async function handleApi(request, env) {
         expenses,
         recurring_expenses: recurring,
         savings_goals: goals,
+        incomes,
+        borrow_records: borrowRecords,
       },
     });
   }
@@ -659,7 +754,7 @@ async function handleApi(request, env) {
       return json({ error: 'Invalid backup file.' }, 400);
     }
 
-    const allowed = ['settings', 'expenses', 'recurring_expenses', 'savings_goals'];
+    const allowed = ['settings', 'expenses', 'recurring_expenses', 'savings_goals', 'incomes', 'borrow_records'];
     for (const store of allowed) {
       const rows = body.stores[store];
       if (!Array.isArray(rows)) continue;
@@ -678,12 +773,14 @@ async function handleApi(request, env) {
     await db.prepare('DELETE FROM expenses WHERE user_id = ?').bind(user.id).run();
     await db.prepare('DELETE FROM recurring_expenses WHERE user_id = ?').bind(user.id).run();
     await db.prepare('DELETE FROM savings_goals WHERE user_id = ?').bind(user.id).run();
+    await db.prepare('DELETE FROM incomes WHERE user_id = ?').bind(user.id).run();
+    await db.prepare('DELETE FROM borrow_records WHERE user_id = ?').bind(user.id).run();
     await db.prepare('DELETE FROM settings WHERE user_id = ?').bind(user.id).run();
     await ensureUserSettings(db, user.id);
     return json({ ok: true });
   }
 
-  const storeMatch = path.match(/^\/api\/store\/(settings|expenses|recurring_expenses|savings_goals)(?:\/([^/]+))?$/);
+  const storeMatch = path.match(/^\/api\/store\/(settings|expenses|recurring_expenses|savings_goals|incomes|borrow_records)(?:\/([^/]+))?$/);
   if (storeMatch) {
     const store = storeMatch[1];
     const itemId = storeMatch[2] ? decodeURIComponent(storeMatch[2]) : null;
@@ -693,7 +790,14 @@ async function handleApi(request, env) {
         const s = await ensureUserSettings(db, user.id);
         return json({ items: [s] });
       }
-      const orderClause = store === 'expenses' ? ' ORDER BY expense_date DESC, created_at DESC' : '';
+      const orderClause =
+        store === 'expenses'
+          ? ' ORDER BY expense_date DESC, created_at DESC'
+          : store === 'incomes'
+            ? ' ORDER BY income_date DESC, created_at DESC'
+            : store === 'borrow_records'
+              ? ' ORDER BY created_at DESC'
+              : '';
       const res = await db
         .prepare(`SELECT * FROM ${store} WHERE user_id = ?${orderClause}`)
         .bind(user.id)

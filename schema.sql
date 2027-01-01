@@ -25,6 +25,9 @@ CREATE TABLE IF NOT EXISTS settings (
   currency TEXT NOT NULL DEFAULT 'INR',
   theme TEXT NOT NULL DEFAULT 'light',
   overall_monthly_budget REAL NOT NULL DEFAULT 50000,
+  monthly_income_goal REAL NOT NULL DEFAULT 80000,
+  default_payment_method TEXT NOT NULL DEFAULT 'UPI',
+  auto_logout_minutes INTEGER NOT NULL DEFAULT 60,
   category_budgets TEXT NOT NULL DEFAULT '{}',
   updated_at TEXT NOT NULL,
   FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
@@ -92,3 +95,35 @@ CREATE TABLE IF NOT EXISTS webauthn_challenges (
 );
 
 CREATE INDEX IF NOT EXISTS idx_webauthn_user ON webauthn_credentials(user_id);
+
+CREATE TABLE IF NOT EXISTS incomes (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  title TEXT NOT NULL,
+  amount REAL NOT NULL,
+  income_date TEXT NOT NULL,
+  source TEXT NOT NULL DEFAULT 'Salary',
+  payment_method TEXT NOT NULL DEFAULT 'Bank Transfer',
+  notes TEXT NOT NULL DEFAULT '',
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS borrow_records (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  person_name TEXT NOT NULL,
+  direction TEXT NOT NULL DEFAULT 'borrowed',
+  amount REAL NOT NULL,
+  paid_amount REAL NOT NULL DEFAULT 0,
+  due_date TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'pending',
+  notes TEXT NOT NULL DEFAULT '',
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_incomes_user_date ON incomes(user_id, income_date DESC);
+CREATE INDEX IF NOT EXISTS idx_borrow_user ON borrow_records(user_id, status);
