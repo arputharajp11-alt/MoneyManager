@@ -46,6 +46,48 @@ window.MM = {
   CATEGORIES: ['Food', 'Transportation', 'Shopping', 'Education', 'Entertainment', 'Bills', 'Health', 'Travel', 'Personal', 'Other'],
   INCOME_SOURCES: ['Salary', 'Freelance', 'Business', 'Investments', 'Gift', 'Refund', 'Rental', 'Other'],
   METHODS: ['UPI', 'Cash', 'Debit Card', 'Credit Card', 'Bank Transfer', 'Other'],
+  CATEGORY_KEYWORDS: {
+    Food: ['coffee', 'tea', 'cafe', 'restaurant', 'lunch', 'dinner', 'breakfast', 'snack', 'pizza', 'burger', 'biryani', 'swiggy', 'zomato', 'grocery', 'groceries', 'milk', 'fruit', 'vegetable', 'bakery', 'food', 'meal', 'drink', 'starbucks', 'mcdonald', 'kfc', 'domino'],
+    Transportation: ['uber', 'ola', 'rapido', 'metro', 'bus', 'train', 'auto', 'cab', 'taxi', 'petrol', 'diesel', 'fuel', 'gasoline', 'parking', 'toll', 'commute', 'rickshaw', 'bike'],
+    Shopping: ['amazon', 'flipkart', 'myntra', 'ajio', 'meesho', 'mall', 'shoes', 'clothes', 'shirt', 'jeans', 'dress', 'watch', 'electronics', 'phone', 'laptop', 'shopping', 'store', 'supermarket'],
+    Education: ['course', 'udemy', 'coursera', 'book', 'books', 'tuition', 'school', 'college', 'university', 'exam', 'fee', 'stationery', 'notebook', 'pen', 'workshop', 'class'],
+    Entertainment: ['movie', 'cinema', 'imax', 'pvr', 'inox', 'netflix', 'spotify', 'prime', 'hotstar', 'youtube', 'game', 'gaming', 'concert', 'event', 'ticket', 'party'],
+    Bills: ['electricity', 'electric', 'water', 'gas', 'wifi', 'fiber', 'broadband', 'internet', 'recharge', 'mobile', 'phone bill', 'rent', 'maintenance', 'emi', 'insurance', 'tax', 'bill', 'utility'],
+    Health: ['doctor', 'hospital', 'clinic', 'pharmacy', 'medicine', 'meds', 'medical', 'tablet', 'lab', 'test', 'checkup', 'dentist', 'gym', 'fitness', 'yoga', 'health'],
+    Travel: ['flight', 'airline', 'indigo', 'airindia', 'hotel', 'airbnb', 'oyo', 'resort', 'trip', 'vacation', 'holiday', 'luggage', 'visa', 'makemytrip', 'irctc', 'travel'],
+    Personal: ['salon', 'haircut', 'barber', 'spa', 'skincare', 'cosmetic', 'grooming', 'laundry', 'dryclean', 'gift', 'donation', 'personal'],
+  },
+  INCOME_KEYWORDS: {
+    Salary: ['salary', 'payroll', 'paycheck', 'wages', 'stipend', 'bonus'],
+    Freelance: ['freelance', 'upwork', 'fiverr', 'consulting', 'contract', 'gig', 'project'],
+    Business: ['business', 'sales', 'client', 'invoice', 'revenue', 'profit', 'store'],
+    Investments: ['dividend', 'interest', 'stock', 'mutual fund', 'sip', 'fd', 'crypto', 'capital gain'],
+    Rental: ['rent', 'rental', 'tenant', 'lease', 'property'],
+    Refund: ['refund', 'cashback', 'reimbursement', 'return'],
+    Gift: ['gift', 'pocket money', 'reward', 'prize'],
+  },
+
+  inferCategory(title) {
+    const t = String(title || '').trim().toLowerCase();
+    if (!t) return 'Other';
+    // 1. Check user's past expenses first (learned preference)
+    const past = this.state.expenses.find(e => (e.title || '').trim().toLowerCase() === t && e.category);
+    if (past && this.CATEGORIES.includes(past.category)) return past.category;
+    // 2. Match keyword rules
+    for (const [cat, words] of Object.entries(this.CATEGORY_KEYWORDS)) {
+      if (words.some(w => t.includes(w))) return cat;
+    }
+    return 'Other';
+  },
+
+  inferIncomeSource(title) {
+    const t = String(title || '').trim().toLowerCase();
+    if (!t) return 'Salary';
+    for (const [src, words] of Object.entries(this.INCOME_KEYWORDS)) {
+      if (words.some(w => t.includes(w))) return src;
+    }
+    return 'Other';
+  },
 
   IDLE_TIMEOUT_MS: 60 * 60 * 1000, // 1 hour
   LAST_ACTIVITY_KEY: 'mm_last_activity',
@@ -949,6 +991,7 @@ window.MM = {
   },
 
   openIncomeModal(editId = '') {
+    this._incSourceManual = Boolean(editId);
     const inc = editId ? this.state.incomes.find(i => i.id === editId) : null;
     const defaultMethod = inc?.payment_method || this.state.settings.default_payment_method || 'Bank Transfer';
     this.openModal(`
@@ -956,7 +999,7 @@ window.MM = {
       <form onsubmit="MM.submitIncome(event, '${editId}')" class="space-y-3">
         <div>
           <label class="block text-xs font-bold text-slate-500 mb-1">Income Title</label>
-          <input type="text" id="incTitle" required value="${this.esc(inc?.title || '')}" placeholder="e.g. Monthly Salary, Freelance Project" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-sm">
+          <input type="text" id="incTitle" required value="${this.esc(inc?.title || '')}" oninput="MM.onIncomeTitleInput()" placeholder="e.g. Monthly Salary, Freelance Project" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-sm">
         </div>
         <div class="grid grid-cols-2 gap-3">
           <div>
@@ -971,7 +1014,7 @@ window.MM = {
         <div class="grid grid-cols-2 gap-3">
           <div>
             <label class="block text-xs font-bold text-slate-500 mb-1">Income Source</label>
-            <select id="incSource" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-sm">
+            <select id="incSource" onchange="MM._incSourceManual=true" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-sm">
               ${this.INCOME_SOURCES.map(s => `<option value="${s}" ${inc?.source === s ? 'selected' : ''}>${s}</option>`).join('')}
             </select>
           </div>
@@ -992,6 +1035,15 @@ window.MM = {
         </div>
       </form>
     `);
+  },
+
+  onIncomeTitleInput() {
+    if (this._incSourceManual) return;
+    const title = document.getElementById('incTitle')?.value || '';
+    const srcEl = document.getElementById('incSource');
+    if (!srcEl || !title.trim()) return;
+    const inferred = this.inferIncomeSource(title);
+    if (inferred) srcEl.value = inferred;
   },
 
   async submitIncome(e, id) {
@@ -1733,18 +1785,20 @@ window.MM = {
   },
 
   openExpenseModal(editId = '') {
+    this._expCatManual = Boolean(editId);
     const exp = editId ? this.state.expenses.find(e => e.id === editId) : null;
+    const defaultMethod = exp?.payment_method || this.state.settings.default_payment_method || 'UPI';
     this.openModal(`
       <h3 class="text-lg font-extrabold text-slate-900 dark:text-white mb-4">${exp ? 'Edit Expense' : 'Add New Expense'}</h3>
       <form onsubmit="MM.submitExpense(event, '${editId}')" class="space-y-3">
         <div>
           <label class="block text-xs font-bold text-slate-500 mb-1">Title</label>
-          <input type="text" id="expTitle" required value="${exp ? this.esc(exp.title) : ''}" placeholder="e.g. Coffee, Groceries" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-sm">
+          <input type="text" id="expTitle" required value="${exp ? this.esc(exp.title) : ''}" oninput="MM.onExpenseTitleInput()" placeholder="e.g. Coffee, Uber, Electricity Bill" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-sm">
         </div>
         <div class="grid grid-cols-2 gap-3">
           <div>
             <label class="block text-xs font-bold text-slate-500 mb-1">Amount</label>
-            <input type="number" step="0.01" id="expAmt" required value="${exp ? Number(exp.amount) : ''}" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-sm font-mono-num">
+            <input type="number" step="0.01" id="expAmt" required value="${exp ? Number(exp.amount) : ''}" oninput="MM.updateExpenseCategoryHint()" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-sm font-mono-num">
           </div>
           <div>
             <label class="block text-xs font-bold text-slate-500 mb-1">Date</label>
@@ -1753,18 +1807,22 @@ window.MM = {
         </div>
         <div class="grid grid-cols-2 gap-3">
           <div>
-            <label class="block text-xs font-bold text-slate-500 mb-1">Category</label>
-            <select id="expCat" class="w-full px-3 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-sm">
+            <div class="flex items-center justify-between mb-1">
+              <label class="block text-xs font-bold text-slate-500">Category</label>
+              <span id="expAutoCatBadge" class="hidden text-[10px] font-extrabold text-emerald-500">Auto</span>
+            </div>
+            <select id="expCat" onchange="MM._expCatManual=true; MM.updateExpenseCategoryHint()" class="w-full px-3 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-sm">
               ${this.CATEGORIES.map(c => `<option value="${c}" ${exp && exp.category === c ? 'selected' : ''}>${c}</option>`).join('')}
             </select>
           </div>
           <div>
             <label class="block text-xs font-bold text-slate-500 mb-1">Payment Method</label>
             <select id="expMethod" class="w-full px-3 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-sm">
-              ${this.METHODS.map(m => `<option value="${m}" ${exp && exp.payment_method === m ? 'selected' : ''}>${m}</option>`).join('')}
+              ${this.METHODS.map(m => `<option value="${m}" ${defaultMethod === m ? 'selected' : ''}>${m}</option>`).join('')}
             </select>
           </div>
         </div>
+        <div id="expCatHint" class="text-[11px] font-semibold px-3 py-2 rounded-xl bg-slate-100 dark:bg-slate-800/80 text-slate-600 dark:text-slate-300"></div>
         <div>
           <label class="block text-xs font-bold text-slate-500 mb-1">Notes (Optional)</label>
           <input type="text" id="expDesc" value="${exp ? this.esc(exp.description || '') : ''}" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-sm">
@@ -1775,6 +1833,53 @@ window.MM = {
         </div>
       </form>
     `);
+    this.updateExpenseCategoryHint();
+  },
+
+  onExpenseTitleInput() {
+    const title = document.getElementById('expTitle')?.value || '';
+    const catEl = document.getElementById('expCat');
+    const badge = document.getElementById('expAutoCatBadge');
+    if (!catEl) return;
+    if (!this._expCatManual) {
+      const inferred = this.inferCategory(title);
+      catEl.value = inferred;
+      if (badge) badge.classList.toggle('hidden', !title.trim() || inferred === 'Other');
+    } else if (badge) {
+      badge.classList.add('hidden');
+    }
+    this.updateExpenseCategoryHint();
+  },
+
+  updateExpenseCategoryHint() {
+    const hint = document.getElementById('expCatHint');
+    const cat = document.getElementById('expCat')?.value || 'Other';
+    const amt = Number(document.getElementById('expAmt')?.value || 0);
+    if (!hint) return;
+    const catBudgets = this.state.settings.category_budgets || {};
+    const limit = Number(catBudgets[cat] || 0);
+    if (!limit) {
+      hint.textContent = `Category: ${cat} • No monthly limit set`;
+      hint.className = 'text-[11px] font-semibold px-3 py-2 rounded-xl bg-slate-100 dark:bg-slate-800/80 text-slate-500';
+      return;
+    }
+    const ym = this.todayStr().slice(0, 7);
+    const spent = this.state.expenses
+      .filter(e => e.category === cat && (e.expense_date || '').startsWith(ym))
+      .reduce((a, b) => a + Number(b.amount), 0);
+    const projected = spent + amt;
+    const left = limit - projected;
+    const pct = (projected / limit) * 100;
+    hint.textContent = left >= 0
+      ? `${cat} budget: ${this.fmtCurrency(left)} left of ${this.fmtCurrency(limit)} (${Math.round(pct)}% used)`
+      : `${cat} budget exceeded by ${this.fmtCurrency(Math.abs(left))} (limit ${this.fmtCurrency(limit)})`;
+    hint.className = `text-[11px] font-bold px-3 py-2 rounded-xl ${
+      pct >= 100
+        ? 'bg-rose-500/15 text-rose-600 dark:text-rose-400'
+        : pct >= 80
+          ? 'bg-amber-500/15 text-amber-600 dark:text-amber-400'
+          : 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
+    }`;
   },
 
   async submitExpense(e, id) {
@@ -1791,7 +1896,7 @@ window.MM = {
       created_at: now,
       updated_at: now,
     });
-    this.toast('Expense saved to device!', 'success');
+    this.toast('Expense saved!', 'success');
     this.closeModal();
     await this.refreshState();
     this.renderCurrentTab();
@@ -2190,7 +2295,8 @@ window.MM = {
             : this.todayStr();
 
         const title = (iTitle >= 0 && cols[iTitle]) ? cols[iTitle] : 'Imported Expense';
-        const cat = (iCat >= 0 && this.CATEGORIES.includes(cols[iCat])) ? cols[iCat] : 'Other';
+        const rawCat = iCat >= 0 ? cols[iCat] : '';
+        const cat = this.CATEGORIES.includes(rawCat) ? rawCat : this.inferCategory(title);
         const method = (iMethod >= 0 && this.METHODS.includes(cols[iMethod]))
           ? cols[iMethod]
           : (this.state.settings.default_payment_method || 'UPI');
