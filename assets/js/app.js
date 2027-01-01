@@ -1,10 +1,11 @@
 /**
- * MoneyManager Serverless Device-Storage Controller
- * No Admin, No MySQL, No Login - 100% Stored on Phone / Device Storage.
+ * MoneyManager Cloudflare D1 Controller
+ * Authenticated per-user finances synced to Cloudflare D1.
  */
 
 window.MM = {
   state: {
+    user: null,
     settings: {
       id: 1,
       currency: 'INR',
@@ -36,14 +37,179 @@ window.MM = {
   METHODS: ['UPI', 'Cash', 'Debit Card', 'Credit Card', 'Bank Transfer', 'Other'],
 
   async init() {
-    await MMDB.init();
+    this.applyTheme();
+    try {
+      const user = await MMDB.init();
+      if (!user) {
+        this.showAuthScreen();
+        return;
+      }
+      await this.enterApp(user);
+    } catch (err) {
+      this.showAuthScreen();
+      this.showAuthError(err.message || 'Unable to connect to Cloudflare D1 API.');
+    }
+  },
+
+  async enterApp(user) {
+    this.state.user = user;
+    const authScreen = document.getElementById('authScreen');
+    const workspace = document.getElementById('appWorkspace');
+    const mobileNav = document.getElementById('mobileNav');
+    const addBtn = document.getElementById('addExpenseTopBtn');
+    const logoutBtn = document.getElementById('logoutTopBtn');
+    const badge = document.getElementById('userBadge');
+
+    if (authScreen) {
+      authScreen.classList.add('hidden');
+      authScreen.classList.remove('flex');
+    }
+    if (workspace) {
+      workspace.classList.remove('hidden');
+      workspace.classList.add('flex');
+    }
+    if (mobileNav) {
+      mobileNav.classList.remove('hidden');
+      mobileNav.classList.add('grid');
+    }
+    if (addBtn) {
+      addBtn.classList.remove('hidden');
+      addBtn.classList.add('inline-flex');
+    }
+    if (logoutBtn) {
+      logoutBtn.classList.remove('hidden');
+      logoutBtn.classList.add('inline-flex');
+    }
+    if (badge) {
+      badge.textContent = user.name || user.email || 'Account';
+      badge.classList.remove('hidden');
+    }
+
     await this.refreshState();
     this.applyTheme();
-    this.updateStorageBadge();
     this.switchTab('dashboard');
-    if (!this.state.settings.onboarding_completed) {
-      this.openStorageSetupModal(true);
+  },
+
+  showAuthScreen() {
+    this.state.user = null;
+    const authScreen = document.getElementById('authScreen');
+    const workspace = document.getElementById('appWorkspace');
+    const mobileNav = document.getElementById('mobileNav');
+    const addBtn = document.getElementById('addExpenseTopBtn');
+    const logoutBtn = document.getElementById('logoutTopBtn');
+    const badge = document.getElementById('userBadge');
+
+    if (workspace) {
+      workspace.classList.add('hidden');
+      workspace.classList.remove('flex');
     }
+    if (mobileNav) {
+      mobileNav.classList.add('hidden');
+      mobileNav.classList.remove('grid');
+    }
+    if (addBtn) {
+      addBtn.classList.add('hidden');
+      addBtn.classList.remove('inline-flex');
+    }
+    if (logoutBtn) {
+      logoutBtn.classList.add('hidden');
+      logoutBtn.classList.remove('inline-flex');
+    }
+    if (badge) {
+      badge.classList.add('hidden');
+    }
+    if (authScreen) {
+      authScreen.classList.remove('hidden');
+      authScreen.classList.add('flex');
+    }
+    this.switchAuthMode('login');
+    lucide.createIcons();
+  },
+
+  switchAuthMode(mode) {
+    const isLogin = mode === 'login';
+    const loginForm = document.getElementById('loginForm');
+    const regForm = document.getElementById('registerForm');
+    const tabLogin = document.getElementById('authTabLogin');
+    const tabReg = document.getElementById('authTabRegister');
+    this.showAuthError('');
+
+    if (loginForm) loginForm.classList.toggle('hidden', !isLogin);
+    if (regForm) regForm.classList.toggle('hidden', isLogin);
+    if (tabLogin) {
+      tabLogin.className = `py-2 rounded-xl text-xs font-extrabold transition-all ${
+        isLogin ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-sm' : 'text-slate-500 dark:text-slate-400'
+      }`;
+    }
+    if (tabReg) {
+      tabReg.className = `py-2 rounded-xl text-xs font-extrabold transition-all ${
+        !isLogin ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-sm' : 'text-slate-500 dark:text-slate-400'
+      }`;
+    }
+  },
+
+  showAuthError(msg) {
+    const el = document.getElementById('authError');
+    if (!el) return;
+    if (!msg) {
+      el.textContent = '';
+      el.classList.add('hidden');
+    } else {
+      el.textContent = msg;
+      el.classList.remove('hidden');
+    }
+  },
+
+  async handleLogin(e) {
+    e.preventDefault();
+    this.showAuthError('');
+    const btn = document.getElementById('loginSubmitBtn');
+    const email = document.getElementById('loginEmail').value.trim();
+    const password = document.getElementById('loginPassword').value;
+    if (btn) btn.disabled = true;
+    try {
+      const user = await MMDB.login(email, password);
+      document.getElementById('loginPassword').value = '';
+      await this.enterApp(user);
+      this.toast(`Welcome back, ${user.name}!`, 'success');
+    } catch (err) {
+      this.showAuthError(err.message || 'Login failed.');
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  },
+
+  async handleRegister(e) {
+    e.preventDefault();
+    this.showAuthError('');
+    const btn = document.getElementById('registerSubmitBtn');
+    const name = document.getElementById('regName').value.trim();
+    const email = document.getElementById('regEmail').value.trim();
+    const password = document.getElementById('regPassword').value;
+    if (btn) btn.disabled = true;
+    try {
+      const user = await MMDB.register(name, email, password);
+      document.getElementById('regPassword').value = '';
+      await this.enterApp(user);
+      this.toast(`Account created! Welcome, ${user.name}.`, 'success');
+    } catch (err) {
+      this.showAuthError(err.message || 'Registration failed.');
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  },
+
+  async logout() {
+    try {
+      await MMDB.logout();
+    } catch {
+      // ignore network errors on logout
+    }
+    this.state.expenses = [];
+    this.state.recurring = [];
+    this.state.goals = [];
+    this.showAuthScreen();
+    this.toast('Logged out.', 'info');
   },
 
   async refreshState() {
@@ -52,113 +218,10 @@ window.MM = {
     this.state.expenses = (await MMDB.getAll('expenses')).sort((a, b) => (b.expense_date || '').localeCompare(a.expense_date || ''));
     this.state.recurring = await MMDB.getAll('recurring_expenses');
     this.state.goals = await MMDB.getAll('savings_goals');
-    this.updateStorageBadge();
-    await MMDB.syncToFolder();
-  },
-
-  updateStorageBadge() {
-    const badge = document.getElementById('storageBadge');
-    if (!badge) return;
-    if (this.state.settings.storage_location === 'folder' && this.state.settings.folder_name) {
-      badge.textContent = `Folder: ${this.state.settings.folder_name}`;
-    } else {
-      badge.textContent = 'Phone / Device';
-    }
-  },
-
-  openStorageSetupModal(isFirstLaunch = false) {
-    const folderOk = MMDB.isFolderSupported();
-    this.openModal(`
-      <div class="space-y-4">
-        <div class="flex items-center gap-3">
-          <div class="w-11 h-11 rounded-2xl bg-emerald-500/15 text-emerald-500 flex items-center justify-center shrink-0">
-            <i data-lucide="hard-drive" class="w-6 h-6"></i>
-          </div>
-          <div>
-            <h3 class="text-lg font-extrabold text-slate-900 dark:text-white">Choose Data Storage Location</h3>
-            <p class="text-xs text-slate-500">100% private. Choose where MoneyManager saves your data.</p>
-          </div>
-        </div>
-
-        <div class="space-y-2.5">
-          <button onclick="MM.selectStorage('device')" class="w-full text-left p-4 rounded-2xl border-2 border-emerald-500/60 bg-emerald-500/10 hover:bg-emerald-500/15 transition-all flex items-start gap-3">
-            <i data-lucide="smartphone" class="w-5 h-5 text-emerald-500 shrink-0 mt-0.5"></i>
-            <div>
-              <div class="font-extrabold text-sm text-slate-900 dark:text-white flex items-center gap-2">
-                <span>Phone / Device Storage</span>
-                <span class="px-2 py-0.5 rounded-full text-[10px] bg-emerald-500 text-white">Recommended</span>
-              </div>
-              <p class="text-xs text-slate-500 dark:text-slate-400 mt-0.5">Saves directly on your phone or browser (IndexedDB). Works offline on all devices.</p>
-            </div>
-          </button>
-
-          <button onclick="MM.selectStorage('folder')" class="w-full text-left p-4 rounded-2xl border border-slate-200 dark:border-slate-700 hover:border-indigo-500/60 hover:bg-indigo-500/5 transition-all flex items-start gap-3 ${folderOk ? '' : 'opacity-60'}">
-            <i data-lucide="folder-open" class="w-5 h-5 text-indigo-500 shrink-0 mt-0.5"></i>
-            <div>
-              <div class="font-extrabold text-sm text-slate-900 dark:text-white">Choose a Folder on Device</div>
-              <p class="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                ${folderOk ? 'Auto-syncs a JSON ledger file inside a folder you pick.' : 'Not supported on this mobile browser — use Phone / Device Storage instead.'}
-              </p>
-            </div>
-          </button>
-
-          <label class="w-full text-left p-4 rounded-2xl border border-slate-200 dark:border-slate-700 hover:border-amber-500/60 hover:bg-amber-500/5 transition-all flex items-start gap-3 cursor-pointer">
-            <i data-lucide="upload" class="w-5 h-5 text-amber-500 shrink-0 mt-0.5"></i>
-            <div>
-              <div class="font-extrabold text-sm text-slate-900 dark:text-white">Import Existing Backup (.json)</div>
-              <p class="text-xs text-slate-500 dark:text-slate-400 mt-0.5">Restore your expenses and settings from a backup file on your phone.</p>
-            </div>
-            <input type="file" accept=".json" class="hidden" onchange="MM.importAndCompleteSetup(event)">
-          </label>
-        </div>
-
-        ${!isFirstLaunch ? `
-          <div class="flex justify-end pt-1">
-            <button onclick="MM.closeModal()" class="px-4 py-2 rounded-xl text-xs font-bold bg-slate-200 dark:bg-slate-800">Close</button>
-          </div>
-        ` : ''}
-      </div>
-    `);
-    lucide.createIcons();
-  },
-
-  async selectStorage(type) {
-    if (type === 'folder') {
-      try {
-        const folderName = await MMDB.pickFolder();
-        this.state.settings.storage_location = 'folder';
-        this.state.settings.folder_name = folderName;
-        this.state.settings.onboarding_completed = true;
-        await MMDB.put('settings', this.state.settings);
-        this.updateStorageBadge();
-        this.closeModal();
-        this.toast(`Connected to folder: ${folderName}`, 'success');
-      } catch (err) {
-        if (err.name !== 'AbortError') {
-          this.toast(err.message || 'Could not open folder picker.', 'error');
-        }
-      }
-      return;
-    }
-
-    this.state.settings.storage_location = 'device';
-    this.state.settings.folder_name = '';
-    this.state.settings.onboarding_completed = true;
-    await MMDB.put('settings', this.state.settings);
-    this.updateStorageBadge();
-    this.closeModal();
-    this.toast('Using Phone / Device Storage!', 'success');
-  },
-
-  async importAndCompleteSetup(e) {
-    await this.importBackup(e);
-    this.state.settings.onboarding_completed = true;
-    await MMDB.put('settings', this.state.settings);
-    this.closeModal();
   },
 
   applyTheme() {
-    const t = this.state.settings.theme || localStorage.getItem('mm_theme') || 'light';
+    const t = (this.state.user && this.state.settings.theme) || localStorage.getItem('mm_theme') || 'light';
     const isDark = t === 'dark' || (t === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches);
     document.documentElement.classList.toggle('dark', isDark);
   },
@@ -167,9 +230,13 @@ window.MM = {
     const isDark = document.documentElement.classList.contains('dark');
     this.state.settings.theme = isDark ? 'light' : 'dark';
     localStorage.setItem('mm_theme', this.state.settings.theme);
-    await MMDB.put('settings', this.state.settings);
+    if (this.state.user) {
+      await MMDB.put('settings', this.state.settings);
+    }
     this.applyTheme();
-    this.renderCurrentTab();
+    if (this.state.user) {
+      this.renderCurrentTab();
+    }
   },
 
   esc(str) {
@@ -593,29 +660,27 @@ window.MM = {
     MMCharts.renderDashboardChart('repMonthChart', 'monthly', exps, v => this.fmtCurrency(v));
   },
 
-  // ================= SETTINGS & PHONE BACKUP =================
+  // ================= SETTINGS & ACCOUNT =================
   renderSettings(main) {
     const s = this.state.settings;
-    const storageLabel = s.storage_location === 'folder' && s.folder_name
-      ? `Folder (${this.esc(s.folder_name)})`
-      : 'Phone / Device Storage (IndexedDB)';
+    const u = this.state.user || {};
 
     main.innerHTML = `
       <div class="space-y-5 max-w-2xl animate-view">
         <div>
-          <h2 class="text-2xl font-extrabold text-slate-900 dark:text-white">Settings &amp; Device Backup</h2>
-          <p class="text-xs text-slate-500">All data is stored locally on your phone / device storage.</p>
+          <h2 class="text-2xl font-extrabold text-slate-900 dark:text-white">Settings &amp; Account</h2>
+          <p class="text-xs text-slate-500">All data is stored in Cloudflare D1 and synced to your account.</p>
         </div>
 
-        <!-- Storage Status Card -->
+        <!-- Account & D1 Status Card -->
         <div class="glass-card rounded-3xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
-            <div class="text-[11px] font-extrabold uppercase tracking-wider text-emerald-500">Active Data Location</div>
-            <div class="text-sm font-bold text-slate-900 dark:text-white mt-0.5">${storageLabel}</div>
+            <div class="text-[11px] font-extrabold uppercase tracking-wider text-emerald-500">Signed In &bull; Cloudflare D1</div>
+            <div class="text-sm font-bold text-slate-900 dark:text-white mt-0.5">${this.esc(u.name || 'User')} (${this.esc(u.email || '')})</div>
             <div class="text-xs text-slate-500 mt-0.5">${this.state.expenses.length} expenses &bull; ${this.state.goals.length} goals &bull; ${this.state.recurring.length} recurring bills</div>
           </div>
-          <button onclick="MM.openStorageSetupModal()" class="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold bg-indigo-600 text-white shrink-0">
-            <i data-lucide="hard-drive" class="w-4 h-4"></i><span>Change Location</span>
+          <button onclick="MM.logout()" class="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold bg-rose-500/15 text-rose-500 hover:bg-rose-500/25 transition-colors shrink-0">
+            <i data-lucide="log-out" class="w-4 h-4"></i><span>Log Out</span>
           </button>
         </div>
 
@@ -661,7 +726,7 @@ window.MM = {
               <i data-lucide="file-spreadsheet" class="w-4 h-4"></i><span>Export Expenses (.csv)</span>
             </button>
             <button onclick="MM.clearDeviceData()" class="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold bg-rose-500/15 text-rose-500">
-              <i data-lucide="trash-2" class="w-4 h-4"></i><span>Clear All Device Data</span>
+              <i data-lucide="trash-2" class="w-4 h-4"></i><span>Clear Account Data</span>
             </button>
           </div>
         </div>
@@ -1009,7 +1074,6 @@ window.MM = {
     this.state.settings.overall_monthly_budget = Number(document.getElementById('setBudget').value) || 50000;
     localStorage.setItem('mm_theme', this.state.settings.theme);
     await MMDB.put('settings', this.state.settings);
-    await MMDB.syncToFolder();
     this.applyTheme();
     this.renderCurrentTab();
     this.toast('Settings saved!', 'success');

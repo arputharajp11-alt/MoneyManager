@@ -1,0 +1,8 @@
+name = "moneymanager"
+compatibility_date = "2025-01-01"
+pages_build_output_dir = "."
+
+[[d1_databases]]
+binding = "DB"
+database_name = "moneymanager"
+database_id = "4e194616-1238-4e85-bd41-c2b639f13bd8"

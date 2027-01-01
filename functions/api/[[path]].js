@@ -1,0 +1,549 @@
+/**
+ * MoneyManager Cloudflare Pages Functions API (D1 + Auth)
+ * Handles user registration, login, logout, session management, and D1 CRUD.
+ */
+
+const DEFAULT_CATEGORY_BUDGETS = {
+  Food: 12000,
+  Transportation: 5000,
+  Shopping: 6000,
+  Education: 3000,
+  Entertainment: 4000,
+  Bills: 8000,
+  Health: 3000,
+  Travel: 5000,
+  Personal: 3000,
+  Other: 2000,
+};
+
+const SESSION_COOKIE = 'mm_session';
+const SESSION_TTL_SECONDS = 60 * 60 * 24 * 30; // 30 days
+
+function json(data, status = 200, headers = {}) {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Cache-Control': 'no-store',
+      ...headers,
+    },
+  });
+}
+
+function toHex(buffer) {
+  return Array.from(new Uint8Array(buffer))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+}
+
+function fromHex(hex) {
+  const bytes = new Uint8Array(hex.length / 2);
+  for (let i = 0; i < bytes.length; i++) {
+    bytes[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16);
+  }
+  return bytes;
+}
+
+function timingSafeEqual(a, b) {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) {
+    diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  }
+  return diff === 0;
+}
+
+async function sha256Hex(text) {
+  const data = new TextEncoder().encode(text);
+  const digest = await crypto.subtle.digest('SHA-256', data);
+  return toHex(digest);
+}
+
+async function hashPassword(password, saltHex) {
+  const keyMaterial = await crypto.subtle.importKey(
+    'raw',
+    new TextEncoder().encode(password),
+    'PBKDF2',
+    false,
+    ['deriveBits']
+  );
+  const derived = await crypto.subtle.deriveBits(
+    {
+      name: 'PBKDF2',
+      salt: fromHex(saltHex),
+      iterations: 100000,
+      hash: 'SHA-256',
+    },
+    keyMaterial,
+    256
+  );
+  return toHex(derived);
+}
+
+function randomHex(byteLength = 32) {
+  const bytes = new Uint8Array(byteLength);
+  crypto.getRandomValues(bytes);
+  return toHex(bytes);
+}
+
+function parseCookies(cookieHeader) {
+  const cookies = {};
+  if (!cookieHeader) return cookies;
+  for (const part of cookieHeader.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx === -1) continue;
+    const key = part.slice(0, idx).trim();
+    const val = part.slice(idx + 1).trim();
+    cookies[key] = decodeURIComponent(val);
+  }
+  return cookies;
+}
+
+function buildSessionCookie(token, requestUrl, maxAge = SESSION_TTL_SECONDS) {
+  const isHttps = new URL(requestUrl).protocol === 'https:';
+  const parts = [
+    `${SESSION_COOKIE}=${encodeURIComponent(token)}`,
+    'Path=/',
+    'HttpOnly',
+    'SameSite=Lax',
+    `Max-Age=${maxAge}`,
+  ];
+  if (isHttps) parts.push('Secure');
+  return parts.join('; ');
+}
+
+async function createSession(db, userId, requestUrl) {
+  const token = randomHex(32);
+  const tokenHash = await sha256Hex(token);
+  const now = new Date();
+  const expiresAt = new Date(now.getTime() + SESSION_TTL_SECONDS * 1000).toISOString();
+  const sessionId = `sess_${randomHex(12)}`;
+
+  await db
+    .prepare(
+      'INSERT INTO sessions (id, user_id, token_hash, expires_at, created_at) VALUES (?, ?, ?, ?, ?)'
+    )
+    .bind(sessionId, userId, tokenHash, expiresAt, now.toISOString())
+    .run();
+
+  return buildSessionCookie(token, requestUrl, SESSION_TTL_SECONDS);
+}
+
+async function getAuthenticatedUser(request, db) {
+  const cookies = parseCookies(request.headers.get('Cookie'));
+  const token = cookies[SESSION_COOKIE];
+  if (!token) return null;
+
+  const tokenHash = await sha256Hex(token);
+  const row = await db
+    .prepare(
+      `SELECT u.id, u.name, u.email, s.expires_at
+       FROM sessions s
+       JOIN users u ON u.id = s.user_id
+       WHERE s.token_hash = ?`
+    )
+    .bind(tokenHash)
+    .first();
+
+  if (!row) return null;
+  if (new Date(row.expires_at).getTime() <= Date.now()) {
+    await db.prepare('DELETE FROM sessions WHERE token_hash = ?').bind(tokenHash).run();
+    return null;
+  }
+
+  return { id: row.id, name: row.name, email: row.email };
+}
+
+async function ensureUserSettings(db, userId) {
+  const existing = await db
+    .prepare('SELECT * FROM settings WHERE user_id = ?')
+    .bind(userId)
+    .first();
+  if (existing) return formatSettingsRow(existing);
+
+  const now = new Date().toISOString();
+  await db
+    .prepare(
+      `INSERT INTO settings (user_id, currency, theme, overall_monthly_budget, category_budgets, updated_at)
+       VALUES (?, 'INR', 'light', 50000, ?, ?)`
+    )
+    .bind(userId, JSON.stringify(DEFAULT_CATEGORY_BUDGETS), now)
+    .run();
+
+  return {
+    id: 1,
+    user_id: userId,
+    currency: 'INR',
+    theme: 'light',
+    overall_monthly_budget: 50000,
+    category_budgets: { ...DEFAULT_CATEGORY_BUDGETS },
+    updated_at: now,
+  };
+}
+
+function formatSettingsRow(row) {
+  let categoryBudgets = { ...DEFAULT_CATEGORY_BUDGETS };
+  try {
+    const parsed = JSON.parse(row.category_budgets || '{}');
+    if (parsed && typeof parsed === 'object') categoryBudgets = parsed;
+  } catch {
+    // keep defaults
+  }
+  return {
+    id: 1,
+    user_id: row.user_id,
+    currency: row.currency || 'INR',
+    theme: row.theme || 'light',
+    overall_monthly_budget: Number(row.overall_monthly_budget) || 50000,
+    category_budgets: categoryBudgets,
+    updated_at: row.updated_at,
+  };
+}
+
+async function readJsonBody(request) {
+  try {
+    return await request.json();
+  } catch {
+    return null;
+  }
+}
+
+async function upsertStoreItem(db, userId, store, item) {
+  const now = Date.now();
+  if (store === 'settings') {
+    const updatedAt = new Date().toISOString();
+    const currency = String(item.currency || 'INR');
+    const theme = String(item.theme || 'light');
+    const budget = Number(item.overall_monthly_budget) || 50000;
+    const catBudgets = JSON.stringify(item.category_budgets || DEFAULT_CATEGORY_BUDGETS);
+    await db
+      .prepare(
+        `INSERT INTO settings (user_id, currency, theme, overall_monthly_budget, category_budgets, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT(user_id) DO UPDATE SET
+           currency = excluded.currency,
+           theme = excluded.theme,
+           overall_monthly_budget = excluded.overall_monthly_budget,
+           category_budgets = excluded.category_budgets,
+           updated_at = excluded.updated_at`
+      )
+      .bind(userId, currency, theme, budget, catBudgets, updatedAt)
+      .run();
+    return 1;
+  }
+
+  if (store === 'expenses') {
+    const id = String(item.id || `exp_${randomHex(8)}`);
+    await db
+      .prepare(
+        `INSERT INTO expenses (id, user_id, title, amount, expense_date, category, payment_method, description, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET
+           title = excluded.title,
+           amount = excluded.amount,
+           expense_date = excluded.expense_date,
+           category = excluded.category,
+           payment_method = excluded.payment_method,
+           description = excluded.description,
+           updated_at = excluded.updated_at
+         WHERE expenses.user_id = excluded.user_id`
+      )
+      .bind(
+        id,
+        userId,
+        String(item.title || '').trim(),
+        Number(item.amount) || 0,
+        String(item.expense_date || new Date().toISOString().slice(0, 10)),
+        String(item.category || 'Other'),
+        String(item.payment_method || 'Other'),
+        String(item.description || ''),
+        Number(item.created_at) || now,
+        Number(item.updated_at) || now
+      )
+      .run();
+    return id;
+  }
+
+  if (store === 'recurring_expenses') {
+    const id = String(item.id || `rec_${randomHex(8)}`);
+    await db
+      .prepare(
+        `INSERT INTO recurring_expenses (id, user_id, title, amount, frequency, category, payment_method, next_due_date, active, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET
+           title = excluded.title,
+           amount = excluded.amount,
+           frequency = excluded.frequency,
+           category = excluded.category,
+           payment_method = excluded.payment_method,
+           next_due_date = excluded.next_due_date,
+           active = excluded.active
+         WHERE recurring_expenses.user_id = excluded.user_id`
+      )
+      .bind(
+        id,
+        userId,
+        String(item.title || '').trim(),
+        Number(item.amount) || 0,
+        String(item.frequency || 'monthly'),
+        String(item.category || 'Other'),
+        String(item.payment_method || 'UPI'),
+        String(item.next_due_date || new Date().toISOString().slice(0, 10)),
+        Number(item.active) ? 1 : 0,
+        Number(item.created_at) || now
+      )
+      .run();
+    return id;
+  }
+
+  if (store === 'savings_goals') {
+    const id = String(item.id || `goal_${randomHex(8)}`);
+    await db
+      .prepare(
+        `INSERT INTO savings_goals (id, user_id, name, target_amount, current_amount, color, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET
+           name = excluded.name,
+           target_amount = excluded.target_amount,
+           current_amount = excluded.current_amount,
+           color = excluded.color
+         WHERE savings_goals.user_id = excluded.user_id`
+      )
+      .bind(
+        id,
+        userId,
+        String(item.name || '').trim(),
+        Number(item.target_amount) || 0,
+        Number(item.current_amount) || 0,
+        String(item.color || '#10B981'),
+        Number(item.created_at) || now
+      )
+      .run();
+    return id;
+  }
+
+  throw new Error('Unknown store');
+}
+
+export async function onRequest(context) {
+  const { request, env } = context;
+  const db = env.DB;
+  if (!db) {
+    return json({ error: 'Cloudflare D1 binding "DB" is not configured.' }, 500);
+  }
+
+  const url = new URL(request.url);
+  const path = url.pathname.replace(/\/+$/, '');
+  const method = request.method.toUpperCase();
+
+  // ---------------- AUTH ROUTES ----------------
+  if (path === '/api/auth/register' && method === 'POST') {
+    const body = await readJsonBody(request);
+    if (!body) return json({ error: 'Invalid JSON body.' }, 400);
+
+    const name = String(body.name || '').trim();
+    const email = String(body.email || '').trim().toLowerCase();
+    const password = String(body.password || '');
+
+    if (!name || name.length < 2) {
+      return json({ error: 'Please enter your name (at least 2 characters).' }, 400);
+    }
+    if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      return json({ error: 'Please enter a valid email address.' }, 400);
+    }
+    if (password.length < 6) {
+      return json({ error: 'Password must be at least 6 characters.' }, 400);
+    }
+
+    const existing = await db.prepare('SELECT id FROM users WHERE email = ?').bind(email).first();
+    if (existing) {
+      return json({ error: 'An account with this email already exists.' }, 409);
+    }
+
+    const userId = `usr_${randomHex(12)}`;
+    const salt = randomHex(16);
+    const passwordHash = await hashPassword(password, salt);
+    const createdAt = new Date().toISOString();
+
+    await db
+      .prepare(
+        'INSERT INTO users (id, name, email, password_hash, password_salt, created_at) VALUES (?, ?, ?, ?, ?, ?)'
+      )
+      .bind(userId, name, email, passwordHash, salt, createdAt)
+      .run();
+
+    await ensureUserSettings(db, userId);
+    const cookie = await createSession(db, userId, request.url);
+
+    return json(
+      { user: { id: userId, name, email } },
+      201,
+      { 'Set-Cookie': cookie }
+    );
+  }
+
+  if (path === '/api/auth/login' && method === 'POST') {
+    const body = await readJsonBody(request);
+    if (!body) return json({ error: 'Invalid JSON body.' }, 400);
+
+    const email = String(body.email || '').trim().toLowerCase();
+    const password = String(body.password || '');
+
+    if (!email || !password) {
+      return json({ error: 'Email and password are required.' }, 400);
+    }
+
+    const user = await db
+      .prepare('SELECT id, name, email, password_hash, password_salt FROM users WHERE email = ?')
+      .bind(email)
+      .first();
+
+    if (!user) {
+      return json({ error: 'Invalid email or password.' }, 401);
+    }
+
+    const candidateHash = await hashPassword(password, user.password_salt);
+    if (!timingSafeEqual(candidateHash, user.password_hash)) {
+      return json({ error: 'Invalid email or password.' }, 401);
+    }
+
+    const cookie = await createSession(db, user.id, request.url);
+    return json(
+      { user: { id: user.id, name: user.name, email: user.email } },
+      200,
+      { 'Set-Cookie': cookie }
+    );
+  }
+
+  if (path === '/api/auth/logout' && method === 'POST') {
+    const cookies = parseCookies(request.headers.get('Cookie'));
+    const token = cookies[SESSION_COOKIE];
+    if (token) {
+      const tokenHash = await sha256Hex(token);
+      await db.prepare('DELETE FROM sessions WHERE token_hash = ?').bind(tokenHash).run();
+    }
+    const clearCookie = buildSessionCookie('', request.url, 0);
+    return json({ ok: true }, 200, { 'Set-Cookie': clearCookie });
+  }
+
+  if (path === '/api/auth/me' && method === 'GET') {
+    const user = await getAuthenticatedUser(request, db);
+    if (!user) return json({ error: 'Unauthorized' }, 401);
+    return json({ user });
+  }
+
+  // ---------------- PROTECTED DATA ROUTES ----------------
+  const user = await getAuthenticatedUser(request, db);
+  if (!user) {
+    return json({ error: 'Authentication required. Please log in.' }, 401);
+  }
+
+  if (path === '/api/data/export' && method === 'GET') {
+    const settings = await ensureUserSettings(db, user.id);
+    const expenses = (
+      await db
+        .prepare('SELECT * FROM expenses WHERE user_id = ? ORDER BY expense_date DESC, created_at DESC')
+        .bind(user.id)
+        .all()
+    ).results || [];
+    const recurring = (
+      await db.prepare('SELECT * FROM recurring_expenses WHERE user_id = ?').bind(user.id).all()
+    ).results || [];
+    const goals = (
+      await db.prepare('SELECT * FROM savings_goals WHERE user_id = ?').bind(user.id).all()
+    ).results || [];
+
+    return json({
+      app: 'MoneyManager-D1',
+      exported_at: new Date().toISOString(),
+      stores: {
+        settings: [settings],
+        expenses,
+        recurring_expenses: recurring,
+        savings_goals: goals,
+      },
+    });
+  }
+
+  if (path === '/api/data/import' && method === 'POST') {
+    const body = await readJsonBody(request);
+    if (!body || !body.stores || typeof body.stores !== 'object') {
+      return json({ error: 'Invalid backup file.' }, 400);
+    }
+
+    const allowed = ['settings', 'expenses', 'recurring_expenses', 'savings_goals'];
+    for (const store of allowed) {
+      const rows = body.stores[store];
+      if (!Array.isArray(rows)) continue;
+      if (store !== 'settings') {
+        await db.prepare(`DELETE FROM ${store} WHERE user_id = ?`).bind(user.id).run();
+      }
+      for (const row of rows) {
+        await upsertStoreItem(db, user.id, store, row);
+      }
+    }
+
+    return json({ ok: true });
+  }
+
+  if (path === '/api/data/clear' && method === 'POST') {
+    await db.prepare('DELETE FROM expenses WHERE user_id = ?').bind(user.id).run();
+    await db.prepare('DELETE FROM recurring_expenses WHERE user_id = ?').bind(user.id).run();
+    await db.prepare('DELETE FROM savings_goals WHERE user_id = ?').bind(user.id).run();
+    await db.prepare('DELETE FROM settings WHERE user_id = ?').bind(user.id).run();
+    await ensureUserSettings(db, user.id);
+    return json({ ok: true });
+  }
+
+  // Generic store routes: /api/store/:store and /api/store/:store/:id
+  const storeMatch = path.match(/^\/api\/store\/(settings|expenses|recurring_expenses|savings_goals)(?:\/([^/]+))?$/);
+  if (storeMatch) {
+    const store = storeMatch[1];
+    const itemId = storeMatch[2] ? decodeURIComponent(storeMatch[2]) : null;
+
+    if (method === 'GET' && !itemId) {
+      if (store === 'settings') {
+        const s = await ensureUserSettings(db, user.id);
+        return json({ items: [s] });
+      }
+      const orderClause = store === 'expenses' ? ' ORDER BY expense_date DESC, created_at DESC' : '';
+      const res = await db
+        .prepare(`SELECT * FROM ${store} WHERE user_id = ?${orderClause}`)
+        .bind(user.id)
+        .all();
+      return json({ items: res.results || [] });
+    }
+
+    if (method === 'GET' && itemId) {
+      if (store === 'settings') {
+        const s = await ensureUserSettings(db, user.id);
+        return json({ item: s });
+      }
+      const row = await db
+        .prepare(`SELECT * FROM ${store} WHERE id = ? AND user_id = ?`)
+        .bind(itemId, user.id)
+        .first();
+      return json({ item: row || null });
+    }
+
+    if (method === 'PUT' && !itemId) {
+      const body = await readJsonBody(request);
+      if (!body) return json({ error: 'Invalid JSON body.' }, 400);
+      const id = await upsertStoreItem(db, user.id, store, body);
+      return json({ id });
+    }
+
+    if (method === 'DELETE' && itemId) {
+      if (store === 'settings') {
+        return json({ error: 'Cannot delete settings.' }, 400);
+      }
+      await db
+        .prepare(`DELETE FROM ${store} WHERE id = ? AND user_id = ?`)
+        .bind(itemId, user.id)
+        .run();
+      return json({ ok: true });
+    }
+  }
+
+  return json({ error: 'Not found' }, 404);
+}

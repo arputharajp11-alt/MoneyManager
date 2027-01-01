@@ -48,9 +48,9 @@
         <div class="min-w-0">
           <div class="flex items-center gap-1.5">
             <span class="font-extrabold text-base sm:text-lg tracking-tight text-slate-900 dark:text-white truncate">MoneyManager</span>
-            <button id="storageBadge" onclick="MM.openStorageSetupModal()" title="Change Storage Location" class="max-w-[110px] sm:max-w-none truncate px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wider rounded-full bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30 hover:bg-emerald-500/25 transition-colors">Device</button>
+            <span id="userBadge" class="hidden max-w-[130px] sm:max-w-[200px] truncate px-2.5 py-0.5 text-[10px] font-extrabold uppercase tracking-wider rounded-full bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30">Cloudflare D1</span>
           </div>
-          <p class="text-[11px] text-slate-500 dark:text-slate-400 hidden sm:block">100% Private &bull; Stored on Your Phone / Device</p>
+          <p class="text-[11px] text-slate-500 dark:text-slate-400 hidden sm:block">Cloudflare D1 &bull; Synced to Your Account</p>
         </div>
       </div>
 
@@ -59,16 +59,71 @@
           <i data-lucide="sun-moon" class="w-4 h-4"></i>
         </button>
 
-        <button onclick="MM.openExpenseModal()" class="inline-flex items-center gap-1.5 px-3 sm:px-3.5 py-2 rounded-xl text-xs sm:text-sm font-bold bg-gradient-to-r from-emerald-500 to-teal-600 hover:from-emerald-400 hover:to-teal-500 text-white shadow-md shadow-emerald-500/20 active:scale-95 transition-all">
+        <button id="addExpenseTopBtn" onclick="MM.openExpenseModal()" class="hidden items-center gap-1.5 px-3 sm:px-3.5 py-2 rounded-xl text-xs sm:text-sm font-bold bg-gradient-to-r from-emerald-500 to-teal-600 hover:from-emerald-400 hover:to-teal-500 text-white shadow-md shadow-emerald-500/20 active:scale-95 transition-all">
           <i data-lucide="plus" class="w-4 h-4"></i>
           <span>Add</span><span class="hidden sm:inline"> Expense</span>
+        </button>
+
+        <button id="logoutTopBtn" onclick="MM.logout()" title="Log Out" class="hidden items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold bg-slate-100 dark:bg-slate-800/80 text-slate-700 dark:text-slate-200 hover:bg-rose-500/15 hover:text-rose-500 transition-colors">
+          <i data-lucide="log-out" class="w-4 h-4"></i>
+          <span class="hidden sm:inline">Logout</span>
         </button>
       </div>
     </div>
   </header>
 
+  <!-- Auth Screen (Login / Create Account) -->
+  <section id="authScreen" class="hidden flex-1 items-center justify-center p-4 sm:p-6 relative z-10">
+    <div class="w-full max-w-md glass-card rounded-3xl p-6 sm:p-8 shadow-2xl border border-slate-200/80 dark:border-slate-800/80 animate-view">
+      <div class="text-center mb-6">
+        <div class="inline-flex items-center justify-center w-14 h-14 rounded-2xl bg-emerald-500/15 text-emerald-500 mb-3">
+          <i data-lucide="wallet" class="w-7 h-7"></i>
+        </div>
+        <h1 class="text-2xl font-extrabold text-slate-900 dark:text-white tracking-tight">Welcome to MoneyManager</h1>
+        <p class="text-xs text-slate-500 dark:text-slate-400 mt-1">Sign in or create an account to sync your finances with Cloudflare D1.</p>
+      </div>
+
+      <div class="grid grid-cols-2 gap-1.5 p-1 rounded-2xl bg-slate-100 dark:bg-slate-800/80 mb-5">
+        <button id="authTabLogin" type="button" onclick="MM.switchAuthMode('login')" class="py-2 rounded-xl text-xs font-extrabold transition-all bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-sm">Log In</button>
+        <button id="authTabRegister" type="button" onclick="MM.switchAuthMode('register')" class="py-2 rounded-xl text-xs font-extrabold transition-all text-slate-500 dark:text-slate-400">Create Account</button>
+      </div>
+
+      <div id="authError" class="hidden mb-4 px-3.5 py-2.5 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-600 dark:text-rose-400 text-xs font-bold"></div>
+
+      <!-- Login Form -->
+      <form id="loginForm" onsubmit="MM.handleLogin(event)" class="space-y-3.5">
+        <div>
+          <label class="block text-xs font-bold text-slate-500 mb-1">Email Address</label>
+          <input type="email" id="loginEmail" required autocomplete="email" placeholder="you@example.com" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500">
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-slate-500 mb-1">Password</label>
+          <input type="password" id="loginPassword" required autocomplete="current-password" placeholder="••••••••" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500">
+        </div>
+        <button type="submit" id="loginSubmitBtn" class="w-full py-3 rounded-xl text-sm font-extrabold bg-gradient-to-r from-emerald-500 to-teal-600 hover:from-emerald-400 hover:to-teal-500 text-white shadow-lg shadow-emerald-500/20 active:scale-[0.99] transition-all">Log In</button>
+      </form>
+
+      <!-- Register Form -->
+      <form id="registerForm" onsubmit="MM.handleRegister(event)" class="hidden space-y-3.5">
+        <div>
+          <label class="block text-xs font-bold text-slate-500 mb-1">Full Name</label>
+          <input type="text" id="regName" required minlength="2" autocomplete="name" placeholder="Arjun Sharma" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500">
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-slate-500 mb-1">Email Address</label>
+          <input type="email" id="regEmail" required autocomplete="email" placeholder="you@example.com" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500">
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-slate-500 mb-1">Password (min 6 characters)</label>
+          <input type="password" id="regPassword" required minlength="6" autocomplete="new-password" placeholder="Create a strong password" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500">
+        </div>
+        <button type="submit" id="registerSubmitBtn" class="w-full py-3 rounded-xl text-sm font-extrabold bg-gradient-to-r from-emerald-500 to-teal-600 hover:from-emerald-400 hover:to-teal-500 text-white shadow-lg shadow-emerald-500/20 active:scale-[0.99] transition-all">Create Account</button>
+      </form>
+    </div>
+  </section>
+
   <!-- Main Workspace -->
-  <div class="flex-1 flex max-w-7xl w-full mx-auto pb-24 lg:pb-8 relative z-10">
+  <div id="appWorkspace" class="hidden flex-1 max-w-7xl w-full mx-auto pb-24 lg:pb-8 relative z-10">
     <!-- Desktop Sidebar -->
     <aside class="hidden lg:flex flex-col w-64 shrink-0 p-4 gap-1.5">
       <nav id="desktopNav" class="space-y-1">
@@ -98,7 +153,7 @@
   </div>
 
   <!-- Mobile Bottom Navigation (All 6 Sections) -->
-  <nav class="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-white/95 dark:bg-navy-950/95 backdrop-blur-xl border-t border-slate-200 dark:border-slate-800 px-1 py-1.5 pb-[max(0.375rem,env(safe-area-inset-bottom))] grid grid-cols-6 gap-0.5">
+  <nav id="mobileNav" class="hidden lg:hidden fixed bottom-0 inset-x-0 z-30 bg-white/95 dark:bg-navy-950/95 backdrop-blur-xl border-t border-slate-200 dark:border-slate-800 px-1 py-1.5 pb-[max(0.375rem,env(safe-area-inset-bottom))] grid-cols-6 gap-0.5">
     <button data-tab="dashboard" onclick="MM.switchTab('dashboard')" class="m-nav-btn flex flex-col items-center justify-center gap-0.5 py-1 rounded-xl text-[10px] font-bold">
       <i data-lucide="layout-dashboard" class="w-4 h-4"></i><span>Home</span>
     </button>
