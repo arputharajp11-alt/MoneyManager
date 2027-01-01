@@ -1,16 +1,24 @@
-const CACHE_NAME = 'moneymanager-v4';
+const CACHE_NAME = 'moneymanager-v6';
 const ASSETS = [
   '/',
   '/manifest.json',
-  '/assets/css/app.css',
-  '/assets/js/db.js',
-  '/assets/js/charts.js',
-  '/assets/js/app.js'
+  '/assets/css/app.css?v=5',
+  '/assets/js/db.js?v=5',
+  '/assets/js/charts.js?v=5',
+  '/assets/js/app.js?v=5'
 ];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(ASSETS)).catch(() => {})
+    caches.open(CACHE_NAME).then((cache) =>
+      Promise.all(
+        ASSETS.map((url) =>
+          fetch(url, { cache: 'reload' })
+            .then((res) => (res.ok && !res.redirected ? cache.put(url, res) : null))
+            .catch(() => null)
+        )
+      )
+    )
   );
   self.skipWaiting();
 });
@@ -30,18 +38,16 @@ self.addEventListener('fetch', (e) => {
   if (url.origin !== self.location.origin) return;
   if (url.pathname.startsWith('/api/')) return;
 
-  // Network-first for page navigations so Cloudflare's /index.html -> / redirect never breaks PWA launch
-  if (e.request.mode === 'navigate') {
-    e.respondWith(
-      fetch(e.request).catch(() => caches.match('/'))
-    );
-    return;
-  }
-
+  // Network-first so deployed updates appear immediately; fall back to cache when offline
   e.respondWith(
-    caches.match(e.request).then((cached) => {
-      if (cached && !cached.redirected) return cached;
-      return fetch(e.request).catch(() => caches.match('/'));
-    })
+    fetch(e.request)
+      .then((res) => {
+        if (res && res.ok && !res.redirected) {
+          const copy = res.clone();
+          caches.open(CACHE_NAME).then((cache) => cache.put(e.request, copy)).catch(() => {});
+        }
+        return res;
+      })
+      .catch(() => caches.match(e.request).then((cached) => cached || (e.request.mode === 'navigate' ? caches.match('/') : undefined)))
   );
 });
